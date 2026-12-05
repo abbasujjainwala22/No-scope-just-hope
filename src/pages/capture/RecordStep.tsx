@@ -1,6 +1,7 @@
 import { Check, CameraOff, SkipForward, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui';
+import { resolutionLabel, startCamera } from '../../camera/camera';
 import { CHECKPOINTS } from '../../lib/constants';
 import { cx } from '../../lib/util';
 import type { Draft } from './Capture';
@@ -32,22 +33,25 @@ export function RecordStep({ onRecorded, onSkip }: { onRecorded: (d: Draft) => v
   const [elapsed, setElapsed] = useState(0);
   const [checkpoints, setCheckpoints] = useState<string[]>([]);
   const checkpointsRef = useRef<string[]>([]);
+  const timesRef = useRef<Record<string, number>>({});
+  const [resolution, setResolution] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     if (!hasCamera()) return;
-    navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false })
-      .then((stream) => {
+    // Rear camera at up to 1920×1080 @ 30 fps (ideal constraints, falls back to 720p).
+    startCamera(null)
+      .then(({ stream, report }) => {
         if (cancelled) return stream.getTracks().forEach((t) => t.stop());
         streamRef.current = stream;
         if (videoRef.current) videoRef.current.srcObject = stream;
+        setResolution(resolutionLabel(report.final.width, report.final.height));
         setReady(true);
       })
-      .catch((err: DOMException) => {
+      .catch((err: DOMException & { kind?: string }) => {
         if (cancelled) return;
         setError(
-          err.name === 'NotAllowedError'
+          err.name === 'NotAllowedError' || err.kind === 'permission-denied'
             ? 'Camera access was blocked. Allow it in your browser settings, or upload a video instead.'
             : 'No camera could be opened on this device.',
         );
@@ -87,6 +91,7 @@ export function RecordStep({ onRecorded, onSkip }: { onRecorded: (d: Draft) => v
         source: 'camera',
         durationSec: Math.round((Date.now() - startedAt.current) / 1000),
         checkpoints: checkpointsRef.current,
+        checkpointTimes: { ...timesRef.current },
       });
     };
     recorderRef.current = rec;
@@ -105,6 +110,9 @@ export function RecordStep({ onRecorded, onSkip }: { onRecorded: (d: Draft) => v
     const prev = checkpointsRef.current;
     const next = prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c];
     checkpointsRef.current = next;
+    // Remember when each area was tapped; the tour suggests the frame from that moment.
+    if (!prev.includes(c)) timesRef.current[c] = (Date.now() - startedAt.current) / 1000;
+    else delete timesRef.current[c];
     setCheckpoints(next);
   };
 
@@ -151,7 +159,9 @@ export function RecordStep({ onRecorded, onSkip }: { onRecorded: (d: Draft) => v
 
         <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/60 to-transparent p-3">
           <div className="mb-2 flex items-center justify-between text-xs text-white/80">
-            <span>Tap each area as you cover it</span>
+            <span>
+              Tap each area as you cover it{resolution && <span className="ml-1.5 rounded bg-black/40 px-1.5 py-0.5 text-[10px]">{resolution}</span>}
+            </span>
             <span className="font-semibold text-white">{checkpoints.length}/6</span>
           </div>
           <div className="flex flex-wrap gap-1.5">

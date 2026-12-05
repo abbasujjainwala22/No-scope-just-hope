@@ -1,4 +1,5 @@
-import { ChevronRight, ShieldCheck, Trash2, Video } from 'lucide-react';
+import { ChevronRight, DoorOpen, Footprints, Images, Ruler, ShieldCheck, Trash2, Video } from 'lucide-react';
+import { fmtLen } from '../lib/util';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { captureLink } from '../lib/assessment';
@@ -71,16 +72,41 @@ export function RoomSheet({ home, room, onClose }: { home: Home; room: Room | nu
           to={captureLink(home.id, room.id, 'tips')}
         />
         <Row
+          icon={<Ruler size={18} />}
+          title="Room size"
+          value={
+            room.dimensions
+              ? `${fmtLen(room.dimensions.length, home.units, 2)} × ${fmtLen(room.dimensions.width, home.units, 2)} × ${fmtLen(room.dimensions.height, home.units, 2)}${room.dimensionsSource === 'demo' ? ' · demo' : ' · user-confirmed'}`
+              : 'Not measured'
+          }
+          to={captureLink(home.id, room.id, 'measure')}
+        />
+        <Row
           icon={<ShieldCheck size={18} />}
           title="Safety check"
           value={`${answered}/${questions.length} answered`}
           to={captureLink(home.id, room.id, 'safety')}
+        />
+        <Row
+          icon={<DoorOpen size={18} />}
+          title="Doors, windows & position"
+          value={`${room.doorways?.length ?? 0} doorway${room.doorways?.length === 1 ? '' : 's'} placed · ${room.windows?.length ?? 0} window${room.windows?.length === 1 ? '' : 's'} placed`}
+          to={`/home/${home.id}/room/${room.id}/layout`}
+        />
+        <Row
+          icon={<Images size={18} />}
+          title="Tour photos"
+          value={!room.capture?.hasVideo ? 'Record a walkthrough first' : `${Object.keys(room.surfaces ?? {}).length}/7 surfaces have a photo`}
+          to={`/home/${home.id}/room/${room.id}/photos`}
         />
       </div>
 
       <div className="mt-4 grid gap-2">
         <LinkButton to={captureLink(home.id, room.id, status === 'not_scanned' ? 'tips' : (gaps[0]?.step ?? 'tips'))} block>
           {status === 'not_scanned' ? 'Scan this room' : status === 'partial' ? 'Finish this room' : 'Rescan room'}
+        </LinkButton>
+        <LinkButton to={`/home/${home.id}/tour?floor=${room.floorId}&room=${room.id}`} block variant="secondary" data-testid="sheet-tour">
+          <Footprints size={16} /> Enter in virtual tour
         </LinkButton>
         <Button
           variant="ghost"

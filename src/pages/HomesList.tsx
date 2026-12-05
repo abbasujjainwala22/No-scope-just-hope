@@ -1,4 +1,8 @@
-import { ChevronRight, House, Plus, ScanLine, Smartphone, Sparkles } from 'lucide-react';
+import { ChevronRight, Download, House, Plus, ScanLine, Smartphone, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { Home as LHome } from '../home/types';
+import { importLegacyHomes, pendingLegacyHomes } from '../lib/legacyImport';
+import { putVideo } from '../lib/storage/videos';
 import { Link, useNavigate } from 'react-router-dom';
 import { CoverageBar } from '../components/status';
 import { Button, LinkButton, Card, Screen } from '../components/ui';
@@ -8,8 +12,39 @@ import { coverage } from '../lib/status';
 import { useStore } from '../store';
 
 export function HomesList() {
-  const { homes, loading, loadDemo } = useStore();
+  const { homes, loading, loadDemo, addHomes } = useStore();
   const navigate = useNavigate();
+  const [legacy, setLegacy] = useState<LHome[]>([]);
+  const [importing, setImporting] = useState(false);
+  useEffect(() => {
+    if (loading) return;
+    pendingLegacyHomes(new Set(homes.map((h) => h.id)))
+      .then(setLegacy)
+      .catch(() => setLegacy([]));
+  }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const runImport = async () => {
+    setImporting(true);
+    try {
+      addHomes(await importLegacyHomes(legacy, putVideo));
+      setLegacy([]);
+    } finally {
+      setImporting(false);
+    }
+  };
+  const importCard = legacy.length > 0 && (
+    <Card className="mb-3 flex items-center gap-3">
+      <Download size={20} className="shrink-0 text-slate-500" />
+      <div className="min-w-0 flex-1 text-sm">
+        <div className="font-medium">
+          {legacy.length} home{legacy.length === 1 ? '' : 's'} from the earlier floor-plan screen
+        </div>
+        <div className="text-xs text-slate-500">Bring rooms, measurements, videos and tour photos into this app.</div>
+      </div>
+      <Button className="px-3 py-2" onClick={() => void runImport()} disabled={importing} data-testid="import-legacy">
+        {importing ? 'Importing…' : 'Import'}
+      </Button>
+    </Card>
+  );
 
   return (
     <Screen
@@ -30,6 +65,7 @@ export function HomesList() {
         </LinkButton>
       }
     >
+      {importCard}
       {loading ? (
         <p className="py-12 text-center text-sm text-slate-500">Loading…</p>
       ) : homes.length === 0 ? (
@@ -81,11 +117,8 @@ export function HomesList() {
         </div>
       )}
       <div className="mt-8 text-center">
-        <Link to="/assisted" className="mb-2 block text-sm font-semibold text-blue-600 hover:text-blue-800" data-testid="link-assisted">
-          Assisted floor plan, 3D Floor View &amp; virtual tour
-        </Link>
         <Link to="/scanner" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-600">
-          <ScanLine size={14} /> Marker scanner (beta)
+          <ScanLine size={14} /> Marker scanner &amp; camera calibration (beta)
         </Link>
       </div>
     </Screen>

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { defaultFloorName } from './lib/constants';
 import { createDemoHome } from './lib/demo';
 import { localRepository as repository } from './lib/storage/local';
+import { deleteRoomFrames } from './lib/storage/frames';
 import { deleteVideo } from './lib/storage/videos';
 import { now, uid } from './lib/util';
 import type { Floor, Home, HomeType, Room, RoomType } from './types';
@@ -14,6 +15,8 @@ interface Store {
   saveState: SaveState;
   createHome(input: { name: string; homeType: HomeType; floorNames: string[] }): Home;
   loadDemo(): Home;
+  /** Add already-built homes (used by the one-time import from the earlier assisted screen). */
+  addHomes(homes: Home[]): void;
   updateHome(id: string, fn: (h: Home) => Home): void;
   deleteHome(id: string): void;
   addFloor(homeId: string): Floor;
@@ -95,10 +98,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       },
       loadDemo: () => insertHome(createDemoHome()),
+      addHomes(list) {
+        const ids = new Set(homesRef.current.map((h) => h.id));
+        list.filter((h) => !ids.has(h.id)).forEach((h) => insertHome(h));
+      },
       updateHome,
       deleteHome(id) {
         const home = homesRef.current.find((h) => h.id === id);
-        home?.rooms.forEach((r) => deleteVideo(r.id).catch(() => {}));
+        home?.rooms.forEach((r) => {
+          deleteVideo(r.id).catch(() => {});
+          deleteRoomFrames(r.id).catch(() => {});
+        });
         commit(homesRef.current.filter((h) => h.id !== id));
         saveQueue.current = saveQueue.current.then(() => repository.remove(id)).catch(() => setSaveState('error'));
       },
@@ -131,7 +141,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       deleteRoom(homeId, roomId) {
         deleteVideo(roomId).catch(() => {});
-        updateHome(homeId, (h) => ({ ...h, rooms: h.rooms.filter((r) => r.id !== roomId) }));
+        deleteRoomFrames(roomId).catch(() => {});
+        // Remove the room and any doorway links pointing at it.
+        updateHome(homeId, (h) => ({
+          ...h,
+          rooms: h.rooms
+            .filter((r) => r.id !== roomId)
+            .map((r) => (r.doorways?.some((d) => d.toRoomId === roomId) ? { ...r, doorways: r.doorways.map((d) => (d.toRoomId === roomId ? { ...d, toRoomId: null } : d)) } : r)),
+        }));
       },
     }),
     [homes, loading, saveState, commit, insertHome, updateHome],

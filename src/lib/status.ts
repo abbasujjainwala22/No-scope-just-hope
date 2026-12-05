@@ -32,6 +32,8 @@ export function roomStatus(room: Room): StatusDetail {
     const missing = CHECKPOINTS.filter((c) => !room.capture!.checkpoints.includes(c));
     if (missing.length) gaps.push({ label: `Walkthrough misses ${missing.join(', ')}`, step: 'tips' });
   }
+  // A room is only complete once its size has been measured and confirmed by the user.
+  if (!room.dimensions) gaps.push({ label: 'Room size not measured', step: 'measure' });
   if (unanswered) {
     gaps.push({
       label: `${unanswered} safety question${unanswered > 1 ? 's' : ''} unanswered`,

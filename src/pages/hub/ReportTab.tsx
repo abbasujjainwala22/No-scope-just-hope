@@ -106,8 +106,9 @@ export function ReportTab({ home }: { home: Home }) {
       </Card>
 
       <p className="mt-6 mb-2 text-xs leading-relaxed text-slate-500">
-        HomeScore is a prototype. Findings come from simple rules applied to your answers; nothing is measured automatically yet. References are US model codes
-        and agency guidance for orientation, so check local codes, and don't treat this as a professional inspection.
+        HomeScore is a prototype. Findings come from simple rules applied to your answers and to the room sizes you measured and confirmed; nothing is
+        measured automatically from the video. References are US model codes and agency guidance for orientation, so check local codes, and don't treat this
+        as a professional inspection.
       </p>
     </>
   );

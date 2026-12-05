@@ -1,3 +1,7 @@
+import type { Doorway, SurfaceAssignment, SurfaceId, TourConfig, WindowSpec } from './home/types';
+
+export type { Doorway, SurfaceAssignment, SurfaceId, TourConfig, WindowSpec };
+
 export type RoomType = 'bedroom' | 'kitchen' | 'bathroom' | 'living' | 'stairs' | 'hallway' | 'garage' | 'other';
 
 export type HomeType = 'house' | 'apartment' | 'townhouse';
@@ -7,9 +11,10 @@ export type Units = 'm' | 'ft';
 export type Severity = 'high' | 'medium' | 'low';
 
 /**
- * Measured room size in metres. Users don't type this in: it stays null until the
- * scanner can measure rooms (see src/geometry/types.ts), and the plan shows a
- * typical size for the room type until then.
+ * Room size in metres, typed in and confirmed by the user (tape or laser
+ * measure) in the capture flow's Measure step. Never derived from video.
+ * Null until confirmed; the plan then draws a typical size for the room type.
+ * `doors` / `windows` are counts the user confirms (positions are optional).
  */
 export interface Dimensions {
   length: number;
@@ -29,7 +34,14 @@ export interface Capture {
   checkpoints: string[];
   /** True when a video blob is stored on this device (IndexedDB). */
   hasVideo: boolean;
+  /** Seconds into the recording when each checkpoint was tapped (used to suggest tour photos). */
+  checkpointTimes?: Record<string, number>;
 }
+
+export type RoomShape = 'rectangle' | 'l-shape';
+
+/** How `dimensions` was obtained. Only typed-in, user-confirmed measurements exist today. */
+export type DimensionsSource = 'user-confirmed' | 'demo';
 
 export interface Room {
   id: string;
@@ -41,6 +53,19 @@ export interface Room {
   answers: Record<string, Answer>;
   createdAt: string;
   updatedAt: string;
+  /** Who provided `dimensions` and when (absent on older records). */
+  dimensionsSource?: DimensionsSource;
+  dimensionsConfirmedAt?: string;
+  /** L-shape: a rectangle with a cut-out (metres) removed from the top-right corner. */
+  shape?: RoomShape;
+  cutout?: { length: number; width: number } | null;
+  /** Top-left corner on the floor plan in metres; null/absent = automatic layout. */
+  position?: { x: number; y: number } | null;
+  /** Door/window positions along walls (mm), used by the plan and the virtual tour. */
+  doorways?: Doorway[];
+  windows?: WindowSpec[];
+  /** User-chosen video frames for each surface in the virtual tour. */
+  surfaces?: Partial<Record<SurfaceId, SurfaceAssignment>>;
 }
 
 export interface Floor {
@@ -58,6 +83,8 @@ export interface Home {
   rooms: Room[];
   createdAt: string;
   updatedAt: string;
+  /** Virtual tour settings (last room, eye height). */
+  tour?: TourConfig;
 }
 
-export type CaptureStep = 'tips' | 'record' | 'review' | 'safety';
+export type CaptureStep = 'tips' | 'record' | 'review' | 'measure' | 'safety';

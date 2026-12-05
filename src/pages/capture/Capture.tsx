@@ -6,16 +6,18 @@ import { now } from '../../lib/util';
 import { useHome, useStore } from '../../store';
 import type { CaptureSource, CaptureStep } from '../../types';
 import { DoneStep } from './DoneStep';
+import { MeasureStep } from './MeasureStep';
 import { RecordStep } from './RecordStep';
 import { ReviewStep } from './ReviewStep';
 import { SafetyStep } from './SafetyStep';
 import { TipsStep } from './TipsStep';
 
 type Step = CaptureStep | 'done';
-const STEPS: Step[] = ['tips', 'record', 'review', 'safety', 'done'];
+const STEPS: Step[] = ['tips', 'record', 'review', 'measure', 'safety', 'done'];
 
 const PHASES = [
   { label: 'Walkthrough', steps: ['tips', 'record', 'review'] },
+  { label: 'Measure', steps: ['measure'] },
   { label: 'Safety check', steps: ['safety'] },
 ];
 
@@ -24,6 +26,7 @@ export interface Draft {
   source: CaptureSource;
   durationSec: number;
   checkpoints: string[];
+  checkpointTimes?: Record<string, number>;
 }
 
 export function Capture() {
@@ -64,10 +67,11 @@ export function Capture() {
         durationSec: d.durationSec,
         checkpoints: d.checkpoints,
         hasVideo,
+        checkpointTimes: d.checkpointTimes,
       },
     });
     setDraft(null);
-    go('safety');
+    go('measure');
   };
 
   return (
@@ -83,7 +87,7 @@ export function Capture() {
           </Link>
         </div>
         {step !== 'done' && (
-          <ol className="mt-3 grid grid-cols-2 gap-2">
+          <ol className="mt-3 grid grid-cols-3 gap-2">
             {PHASES.map((p, i) => (
               <li key={p.label}>
                 <button
@@ -103,7 +107,8 @@ export function Capture() {
       {saveError && <p className="mx-4 mt-3 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">{saveError}</p>}
 
       <div className="flex flex-1 flex-col">
-        {step === 'tips' && <TipsStep room={room} onStart={() => go('record')} onKeepExisting={() => go('safety')} />}
+        {step === 'tips' && <TipsStep room={room} onStart={() => go('record')} onKeepExisting={() => go('measure')} />}
+        {step === 'measure' && <MeasureStep home={home} room={room} onDone={() => go('safety')} />}
         {step === 'record' && (
           <RecordStep
             onRecorded={(d) => {
