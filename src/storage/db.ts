@@ -5,10 +5,11 @@
  * (e.g. room geometry, keyframes) can be added in a new `case` without
  * touching existing data.
  */
+import type { MeasurementRecord } from '../measurement/measurementLog';
 import type { CalibrationRecord, DetectionEventRecord, MotionSampleRecord, PoseRecord, ScanSession, SettingRecord } from './types';
 
 export const DB_NAME = 'homescore';
-export const DB_VERSION = 2;
+export const DB_VERSION = 4;
 
 export const STORES = {
   sessions: 'sessions',
@@ -17,6 +18,11 @@ export const STORES = {
   calibrations: 'cameraCalibrations',
   poses: 'poseEstimates',
   settings: 'settings',
+  measurements: 'measurements',
+  homes: 'homes',
+  floors: 'floors',
+  rooms: 'rooms',
+  recordings: 'recordings',
 } as const;
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -59,7 +65,21 @@ export function openDb(factory: IDBFactory = indexedDB, name = DB_NAME): Promise
         const cal = open.transaction!.objectStore(STORES.calibrations);
         if (!cal.indexNames.contains('createdAt')) cal.createIndex('createdAt', 'createdAt');
       }
-      // Sprint 3: add room geometry stores under `if (old < 3)`.
+      if (old < 3) {
+        // Scanner quality sprint: repeated physical measurement log.
+        db.createObjectStore(STORES.measurements, { keyPath: 'id' }).createIndex('createdAt', 'createdAt');
+      }
+      if (old < 4) {
+        // Assisted floor-plan workflow: homes → floors → rooms (+ local recordings).
+        db.createObjectStore(STORES.homes, { keyPath: 'id' });
+        db.createObjectStore(STORES.floors, { keyPath: 'id' }).createIndex('homeId', 'homeId');
+        const r = db.createObjectStore(STORES.rooms, { keyPath: 'id' });
+        r.createIndex('homeId', 'homeId');
+        r.createIndex('floorId', 'floorId');
+        const rec = db.createObjectStore(STORES.recordings, { keyPath: 'id' });
+        rec.createIndex('roomId', 'roomId');
+        rec.createIndex('homeId', 'homeId');
+      }
     };
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
@@ -174,6 +194,23 @@ export class ScanStore {
   }
 
   /** Deletes all local HomeScore data. */
+  async putMeasurement(r: MeasurementRecord): Promise<void> {
+    const tx = this.db.transaction(STORES.measurements, 'readwrite');
+    tx.objectStore(STORES.measurements).put(r);
+    await done(tx);
+  }
+
+  async listMeasurements(): Promise<MeasurementRecord[]> {
+    const all = await req<MeasurementRecord[]>(this.db.transaction(STORES.measurements).objectStore(STORES.measurements).getAll());
+    return all.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async clearMeasurements(): Promise<void> {
+    const tx = this.db.transaction(STORES.measurements, 'readwrite');
+    tx.objectStore(STORES.measurements).clear();
+    await done(tx);
+  }
+
   async clearAll(): Promise<void> {
     const names = Object.values(STORES);
     const tx = this.db.transaction(names, 'readwrite');

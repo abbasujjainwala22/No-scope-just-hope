@@ -223,6 +223,15 @@ export function buildCalibration(id: string, samples: CalibrationSample[], camer
   };
 }
 
+/**
+ * Offset added to cx, cy to express them in AprilTag coordinates.
+ * OpenCV (calibrateCamera, cornerSubPix) puts pixel centres at integers;
+ * AprilTag puts them at i + 0.5 (apriltag.c samples at px − 0.5).
+ */
+export function principalPointShift(calib: CameraCalibration): number {
+  return calib.source === 'checkerboard' && calib.pixelConvention === 'opencv' ? 0.5 : 0;
+}
+
 export type IntrinsicsResult =
   | { ok: true; intrinsics: FrameIntrinsics; warnings: string[] }
   | { ok: false; reason: string };
@@ -248,8 +257,22 @@ export function resolveIntrinsics(
       warnings.push('Camera device ID differs from calibration (browser may have reset it). Verify the same lens is in use.');
     if (a.facingMode && camera.facingMode && a.facingMode !== camera.facingMode)
       return { ok: false, reason: `Calibration was made with the ${a.facingMode} camera; current is ${camera.facingMode}. Recalibrate.` };
-    if (a.trackWidth !== camera.trackWidth || a.trackHeight !== camera.trackHeight)
-      warnings.push(`Camera stream changed (${a.trackWidth}×${a.trackHeight} → ${camera.trackWidth}×${camera.trackHeight}). Intrinsics scaled; recalibrate for best results.`);
+    // Compare long/short sides: some browsers report portrait tracks as h×w.
+    const sameTrack =
+      Math.max(a.trackWidth, a.trackHeight) === Math.max(camera.trackWidth, camera.trackHeight) &&
+      Math.min(a.trackWidth, a.trackHeight) === Math.min(camera.trackWidth, camera.trackHeight);
+    if (!sameTrack) {
+      const msg = `Camera capture resolution changed (${a.trackWidth}×${a.trackHeight} → ${camera.trackWidth}×${camera.trackHeight}). A different sensor mode can crop differently`;
+      // A measured calibration is only valid for its capture mode; the quick one was approximate anyway.
+      if (calib.source === 'checkerboard') return { ok: false, reason: `${msg}. Recalibrate or restore the original resolution.` };
+      warnings.push(`${msg}; intrinsics scaled. Recalibrate for best results.`);
+    }
+    const az = a.zoom ?? null, cz = camera.zoom ?? null;
+    if (az !== null && cz !== null && Math.abs(az - cz) > 0.01) {
+      const msg = `Zoom changed (${az}× → ${cz}×) since calibration`;
+      if (calib.source === 'checkerboard') return { ok: false, reason: `${msg}. Set zoom back or recalibrate.` };
+      warnings.push(`${msg}.`);
+    }
   }
   const sx = frameWidth / calib.processingWidth;
   const sy = frameHeight / calib.processingHeight;
@@ -260,14 +283,17 @@ export function resolveIntrinsics(
     };
   const exact = frameWidth === calib.processingWidth && frameHeight === calib.processingHeight;
   if (!exact) warnings.push(`Intrinsics scaled from ${calib.processingWidth}×${calib.processingHeight} to ${frameWidth}×${frameHeight}.`);
+  // Convert the principal point to AprilTag's convention (pixel i spans [i, i+1))
+  // BEFORE scaling: only in that convention is resizing an exact u' = s·u.
+  const shift = principalPointShift(calib);
   return {
     ok: true,
     warnings,
     intrinsics: {
       fx: calib.fx * sx,
       fy: calib.fy * sy,
-      cx: calib.cx * sx,
-      cy: calib.cy * sy,
+      cx: (calib.cx + shift) * sx,
+      cy: (calib.cy + shift) * sy,
       distortion: [...calib.distortion] as FrameIntrinsics['distortion'],
       width: frameWidth,
       height: frameHeight,

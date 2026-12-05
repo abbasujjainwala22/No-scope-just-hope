@@ -12,7 +12,10 @@
     "preview": "vite preview --host",
     "preview:https": "vite preview --host --mode https",
     "e2e": "node tests/e2e/run-e2e.mjs",
-    "e2e:pose": "node tests/e2e/run-pose-e2e.mjs"
+    "e2e:pose": "node tests/e2e/run-pose-e2e.mjs",
+    "e2e:calib": "node tests/e2e/run-calibration-e2e.mjs",
+    "e2e:plan": "node tests/e2e/run-floorplan-e2e.mjs",
+    "bench:detector": "node tests/e2e/run-detector-bench.mjs"
   },
   "dependencies": {
     "@techstark/opencv-js": "^5.0.0-release.1",

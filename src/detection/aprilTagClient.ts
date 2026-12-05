@@ -24,8 +24,14 @@ type Pending = {
   reject: (err: Error) => void;
 };
 
+/**
+ * Full-resolution quad detection (decimate 1) so small tags are not lost to
+ * 2× decimation; edge refinement on; no extra blur (sigma 0, upstream
+ * default). decodeSharpening 0.25 is the upstream default; the comparison
+ * with 0.5 is in tests/e2e/run-detector-bench.mjs.
+ */
 export const DEFAULT_DETECTOR_PARAMS: Required<DetectorParams> = {
-  quadDecimate: 2.0,
+  quadDecimate: 1.0,
   quadSigma: 0.0,
   refineEdges: true,
   decodeSharpening: 0.25,

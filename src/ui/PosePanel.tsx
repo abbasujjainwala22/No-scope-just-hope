@@ -17,7 +17,9 @@ export function PosePanel({ scanning, calibration, engine, engineError, frame }:
     <section className="card" data-testid="pose">
       <h2>
         Tag pose (relative to camera)
-        <span className={`badge ${calibration ? 'approx' : 'uncal'}`}>{calibration ? 'APPROXIMATE' : 'UNCALIBRATED'}</span>
+        <span className={`badge ${!calibration ? 'uncal' : calibration.source === 'checkerboard' ? 'good' : 'approx'}`} data-testid="pose-badge">
+          {!calibration ? 'UNCALIBRATED' : calibration.source === 'checkerboard' ? 'CHECKERBOARD-CALIBRATED' : 'APPROXIMATE'}
+        </span>
       </h2>
       {!calibration ? (
         <p className="muted">No calibration, so no metric pose is computed. 2D tag detection above is unaffected.</p>
@@ -25,8 +27,10 @@ export function PosePanel({ scanning, calibration, engine, engineError, frame }:
         <p className="error">OpenCV failed to load: {engineError}</p>
       ) : engine !== 'ready' ? (
         <p className="muted">Loading OpenCV.js (local)…</p>
-      ) : !scanning || !frame ? (
+      ) : !scanning ? (
         <p className="muted">Start a scan to estimate pose.</p>
+      ) : !frame ? (
+        <p className="muted">No tag in view.</p>
       ) : frame.blocked ? (
         <p className="error" data-testid="pose-blocked">
           {frame.blocked}
@@ -94,8 +98,11 @@ export function PosePanel({ scanning, calibration, engine, engineError, frame }:
             ),
           )}
           <p className="muted small">
-            Camera frame: X right, Y down, Z forward. Translation is the tag centre in that frame. Values depend on a quick approximate calibration (assumed
-            principal point, zero distortion) and are not verified measurements.
+            Camera frame: X right, Y down, Z forward. Translation is the tag centre in that frame.{' '}
+            {calibration?.source === 'checkerboard'
+              ? 'Uses checkerboard-calibrated intrinsics and distortion in solvePnP.'
+              : 'Uses a quick approximate calibration (assumed principal point, zero distortion).'}{' '}
+            Low reprojection error shows the pose fits the detected corners; it does not prove physical accuracy. Validate with the measurement log.
           </p>
         </>
       )}

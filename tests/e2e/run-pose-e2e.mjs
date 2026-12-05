@@ -43,6 +43,7 @@ try {
   browser = await chromium.launch({ executablePath: chromePath, headless: true });
   let page = await browser.newPage();
   await page.goto(URL_);
+  await page.getByTestId('tab-scanner').click();
   const png = readFileSync(fixture).toString('base64');
   const frames = [];
   for (const z of DISTANCES) {
@@ -100,6 +101,7 @@ try {
     if (u.hostname !== 'localhost') errors.push(`EXTERNAL REQUEST: ${r.url()}`);
   });
   await page.goto(URL_);
+  await page.getByTestId('tab-scanner').click();
   await page.getByTestId('detector-state').filter({ hasText: 'ready' }).waitFor({ timeout: 20000 });
   const uncal = await page.getByTestId('calibration-status').innerText();
   if (!/UNCALIBRATED/.test(uncal)) fail('expected UNCALIBRATED status on a fresh profile');
@@ -150,22 +152,20 @@ try {
   // Collect a few poses and compare against the frame's true distance.
   const results = [];
   const t1 = Date.now();
-  while (results.length < 6 && Date.now() - t1 < 20000) {
+  while ((results.length < 8 || new Set(results.map((r) => r.trueZ)).size < 2) && Date.now() - t1 < 30000) {
     const item = page.locator('[data-testid="pose-item"]').first();
     if (await item.count()) {
       const xyz = (await item.getByTestId('pose-xyz').innerText()).split(',').map(Number);
       const reproj = await item.getByTestId('pose-reproj').innerText();
-      const edge = await currentEdge();
-      if (edge) {
-        // Ground truth = the distance this frame was rendered for (not re-derived from detection).
-        const est = (F * TAG_MM) / edge;
-        const trueZ = DISTANCES.reduce((a, b) => (Math.abs(b - est) < Math.abs(a - est) ? b : a));
-        results.push({ xyz, reproj, trueZ });
-      }
+      // The pose panel and the tag list are separate renders, so pair each pose with the
+      // nearest rendered distance (400/600/900 mm are >30 % apart; the tolerance is 3 %).
+      const trueZ = DISTANCES.reduce((a, b) => (Math.abs(b - xyz[2]) < Math.abs(a - xyz[2]) ? b : a));
+      results.push({ xyz, reproj, trueZ });
     }
     await page.waitForTimeout(700);
   }
   if (!results.length) fail('no pose items rendered');
+  if (new Set(results.map((r) => r.trueZ)).size < 2) fail('expected poses at two or more rendered distances');
   for (const r of results) {
     const relErr = Math.abs(r.xyz[2] - r.trueZ) / r.trueZ;
     log(`pose Z ${r.xyz[2]} mm vs rendered ${r.trueZ} mm (${(relErr * 100).toFixed(2)}%), XY ${r.xyz[0]}, ${r.xyz[1]} · ${r.reproj}`);
@@ -204,7 +204,7 @@ try {
   log('calibration K:', JSON.stringify(cal.cameraMatrix.map((v) => +v.toFixed(2))), 'dist', JSON.stringify(cal.distortion), 'proc', cal.processingWidth, cal.processingHeight, 'samples', cal.samples.map((s) => s.distanceMm));
   const p = db.poseEstimates.at(-1);
   log('stored pose:', JSON.stringify({ tagId: p.tagId, t: p.translationMm.map((v) => +v.toFixed(1)), d: +p.distanceMm.toFixed(1), rms: +p.reprojection.rmsPx.toFixed(3), method: p.method, cal: p.calibrationSource, intr: p.intrinsicsStatus, sizeMm: p.tagSizeMm, frame: [p.frameWidth, p.frameHeight] }));
-  if (db.version !== 2) fail('expected DB version 2');
+  if (db.version < 2) fail('expected DB version >= 2 (poses store)');
   if (Math.abs(cal.fx - F) / F > 0.02 || Math.abs(cal.fy - F) / F > 0.02) fail(`calibrated f (${cal.fx}, ${cal.fy}) not within 2% of synthetic ${F}`);
   if (cal.samples.length !== 3) fail('expected 3 calibration samples stored');
   if (!db.poseEstimates.length) fail('no poses stored');

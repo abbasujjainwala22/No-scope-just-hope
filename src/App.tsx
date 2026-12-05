@@ -1,8 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { attachStream, cameraSupport, describeStream, openRearCamera, stopStream, type CameraInfo } from './camera/camera';
-import { AprilTagClient, type DetectorStats } from './detection/aprilTagClient';
-import { FrameSampler, imageFileToGray } from './detection/frameSampler';
+import {
+  attachStream,
+  cameraSupport,
+  CAMERA_REQUEST,
+  describeStream,
+  isAtLeast1080,
+  listVideoInputs,
+  resolutionLabel,
+  startCamera,
+  stopStream,
+  type CameraInfo,
+  type CameraStartReport,
+  type VideoInput,
+} from './camera/camera';
+import { AprilTagClient, DEFAULT_DETECTOR_PARAMS, type DetectorStats } from './detection/aprilTagClient';
+import { FrameSampler, imageFileToGray, type FrameMeta } from './detection/frameSampler';
+import { edgeCategory, edgeGuidance, frameAdvice, meanEdgePx } from './detection/tagQuality';
 import type { DetectionResult } from './detection/types';
+import type { MeasurementRecord } from './measurement/measurementLog';
+import { CheckerboardPanel } from './ui/CheckerboardPanel';
+import { MeasurementPanel } from './ui/MeasurementPanel';
+import type { CheckerboardCalibration } from './geometry/types';
 import {
   MotionCollector,
   motionCapabilities,
@@ -20,12 +38,12 @@ import { CalibrationPanel } from './ui/CalibrationPanel';
 import { clearOverlay, drawDetections } from './ui/overlay';
 import { PosePanel } from './ui/PosePanel';
 
-/** Longest side of the frame handed to the detector (and to solvePnP). */
-const PROCESSING_MAX_SIDE = 1280;
+/** Longest side of the frame handed to the detector (and to solvePnP). Never upscaled. */
+const PROCESSING_MAX_SIDE = 1920;
 const DEFAULT_TAG_SIZE_MM = 100;
 
 const toIdentity = (c: CameraInfo | null): CameraIdentity | null =>
-  c && { deviceId: c.deviceId, label: c.label, facingMode: c.facingMode, trackWidth: c.width, trackHeight: c.height };
+  c && { deviceId: c.deviceId, label: c.label, facingMode: c.facingMode, trackWidth: c.width, trackHeight: c.height, zoom: c.zoom };
 
 type Phase = 'idle' | 'starting' | 'scanning' | 'stopping';
 
@@ -81,6 +99,17 @@ export default function App() {
   const [framePoses, setFramePoses] = useState<FramePoses | null>(null);
   const [poseEngine, setPoseEngine] = useState<PoseEngineState>('not-loaded');
   const [poseError, setPoseError] = useState<string | null>(null);
+  const [cameraReport, setCameraReport] = useState<CameraStartReport | null>(null);
+  const [videoInputs, setVideoInputs] = useState<VideoInput[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string | null>(null);
+  const [frameMeta, setFrameMeta] = useState<FrameMeta | null>(null);
+  const [adaptiveLog, setAdaptiveLog] = useState<string | null>(null);
+  const [missStats, setMissStats] = useState<{ frames: number; empty: number }>({ frames: 0, empty: 0 });
+  const [measurements, setMeasurements] = useState<MeasurementRecord[]>([]);
+  const [calLocked, setCalLocked] = useState(false);
+  const boardPreviewRef = useRef<{ corners: { x: number; y: number }[]; w: number; h: number } | null>(null);
+  const missWindow = useRef<boolean[]>([]);
+  const lockRef = useRef(false);
 
   // Refs read inside the frame callback (which is created once per scan).
   const poseRef = useRef(new PoseService());
@@ -107,6 +136,9 @@ export default function App() {
     async (s: ScanStore) => {
       const size = await s.getSetting<number>(SETTING_KEYS.tagSizeMm);
       if (typeof size === 'number' && size > 0) setTagSizeMm(size);
+      const cam = await s.getSetting<string>(SETTING_KEYS.selectedCameraId);
+      if (typeof cam === 'string' && cam) setSelectedCameraId(cam);
+      setMeasurements(await s.listMeasurements());
       const id = await s.getSetting<string>(SETTING_KEYS.activeCalibrationId);
       const cal = id ? await s.getCalibration(id) : undefined;
       if (cal) {
@@ -150,9 +182,51 @@ export default function App() {
     setFramePoses(null);
   }, []);
 
+  const saveCheckerboard = useCallback(async (cal: CheckerboardCalibration) => {
+    const store = storeRef.current;
+    if (!store) throw new Error('Local storage unavailable; calibration not saved.');
+    await store.putCalibration(cal);
+    await store.putSetting(SETTING_KEYS.activeCalibrationId, cal.id);
+    poseRef.current.resetHistory();
+    setCalibration(cal);
+    if (sessionRef.current) sessionRef.current.calibrationId = cal.id;
+  }, []);
+
+  const loadCv = useCallback(async () => {
+    await poseRef.current.load();
+    setPoseEngine('ready');
+    return poseRef.current.cv!;
+  }, []);
+
+  /** Calibration in progress: keep processing resolution and camera fixed. */
+  const onLockChange = useCallback((locked: boolean) => {
+    lockRef.current = locked;
+    setCalLocked(locked);
+    if (samplerRef.current) samplerRef.current.locked = locked;
+  }, []);
+
+  const onBoardPreview = useCallback((corners: { x: number; y: number }[] | null, w: number, h: number) => {
+    boardPreviewRef.current = corners ? { corners, w, h } : null;
+  }, []);
+
+  const grabGray = useCallback(() => samplerRef.current?.grabGray() ?? null, []);
+
+  const saveMeasurement = useCallback(async (r: MeasurementRecord) => {
+    const store = storeRef.current;
+    if (!store) throw new Error('Local storage unavailable');
+    await store.putMeasurement(r);
+    setMeasurements(await store.listMeasurements());
+  }, []);
+
+  const clearMeasurements = useCallback(async () => {
+    if (!window.confirm('Delete all logged measurements on this device?')) return;
+    await storeRef.current?.clearMeasurements();
+    setMeasurements([]);
+  }, []);
+
   // Boot: load the WASM detector early and open local storage.
   useEffect(() => {
-    const det = new AprilTagClient('tag36h11', 0);
+    const det = new AprilTagClient('tag36h11', 0, DEFAULT_DETECTOR_PARAMS);
     detectorRef.current = det;
     det.ready().catch((e: Error) => setError(`AprilTag detector failed to load: ${e.message}`));
     let cancelled = false;
@@ -200,9 +274,16 @@ export default function App() {
         })
         .catch((e: Error) => setStoreError(`Failed to save poses: ${e.message}`));
     }
-    if (overlayRef.current)
-      drawDetections(overlayRef.current, res.detections, res.frameWidth, res.frameHeight, valid.map((p) => p.reprojection.projectedPx));
+    drawOverlay(res, valid.map((p) => p.reprojection.projectedPx));
   }, []);
+
+  /** Single place that paints the live overlay (tags, reprojected corners, checkerboard preview). */
+  const drawOverlay = (res: DetectionResult, reprojected: { x: number; y: number }[][] = []) => {
+    if (!overlayRef.current) return;
+    const b = boardPreviewRef.current;
+    const extra = b && b.w === res.frameWidth && b.h === res.frameHeight ? [...reprojected, b.corners] : reprojected;
+    drawDetections(overlayRef.current, res.detections, res.frameWidth, res.frameHeight, extra);
+  };
 
   const flushMotion = useCallback(async () => {
     const store = storeRef.current;
@@ -269,6 +350,9 @@ export default function App() {
     setPhase('idle');
   }, [flushMotion]);
 
+  const selectedCameraRef = useRef<string | null>(null);
+  selectedCameraRef.current = selectedCameraId;
+
   const startScan = useCallback(async () => {
     setError(null);
     // iOS: requestPermission must start inside the tap handler, before any await.
@@ -276,13 +360,28 @@ export default function App() {
     setPhase('starting');
     let stream: MediaStream | null = null;
     try {
-      stream = await openRearCamera();
+      let started: Awaited<ReturnType<typeof startCamera>>;
+      try {
+        started = await startCamera(selectedCameraRef.current);
+      } catch (e) {
+        // A remembered camera may no longer exist: fall back to the default rear camera once.
+        if (!selectedCameraRef.current) throw e;
+        started = await startCamera(null);
+      }
+      stream = started.stream;
       streamRef.current = stream;
+      setCameraReport(started.report);
       const video = videoRef.current!;
       await attachStream(video, stream);
       const info = describeStream(stream);
       setCameraInfo(info);
       cameraIdRef.current = toIdentity(info);
+      // Device labels are only available after permission was granted.
+      listVideoInputs()
+        .then(setVideoInputs)
+        .catch(() => setVideoInputs([]));
+      missWindow.current = [];
+      setMissStats({ frames: 0, empty: 0 });
       poseRef.current.resetHistory();
       if (calibrationRef.current) ensureOpenCv();
 
@@ -291,6 +390,7 @@ export default function App() {
       const s = newSession(info, p);
       s.calibrationId = calibrationRef.current?.id ?? null;
       s.tagSizeMm = tagSizeRef.current;
+      s.cameraReport = started.report;
       sessionRef.current = s;
       setSession(s);
       await storeRef.current?.putSession(s).catch((e: Error) => setStoreError(`Failed to save session: ${e.message}`));
@@ -311,18 +411,26 @@ export default function App() {
       const sampler = new FrameSampler(video, det, {
         intervalMs: 400,
         maxSide: PROCESSING_MAX_SIDE,
-        onResult: (res, capturedAt) => {
+        adaptive: true,
+        onResult: (res, capturedAt, meta) => {
           lastResultRef.current = res;
           setResult(res);
           setResultAt(capturedAt);
+          setFrameMeta(meta);
+          if (meta.adaptiveChange) setAdaptiveLog(`${new Date().toISOString().slice(11, 19)} ${meta.adaptiveChange}`);
+          const w = missWindow.current;
+          w.push(res.detections.length === 0);
+          if (w.length > 20) w.shift();
+          setMissStats({ frames: w.length, empty: w.filter(Boolean).length });
           const cur = sessionRef.current;
           if (cur && !cur.processing) cur.processing = { width: res.frameWidth, height: res.frameHeight, maxSide: PROCESSING_MAX_SIDE };
-          if (overlayRef.current) drawDetections(overlayRef.current, res.detections, res.frameWidth, res.frameHeight);
+          drawOverlay(res);
           if (res.detections.length && cur) void persistDetection(res, capturedAt, 'camera', cur);
           handlePoses(res, capturedAt);
         },
         onError: (e) => setError(`Detection error: ${e.message}`),
       });
+      sampler.locked = lockRef.current;
       samplerRef.current = sampler;
       sampler.start();
       setPhase('scanning');
@@ -343,6 +451,22 @@ export default function App() {
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [stopScan]);
+
+  /** Switch camera: persisted, and restarts the stream if scanning. Blocked during calibration. */
+  const selectCamera = useCallback(
+    async (id: string) => {
+      if (lockRef.current) return;
+      const v = id || null;
+      setSelectedCameraId(v);
+      selectedCameraRef.current = v;
+      await storeRef.current?.putSetting(SETTING_KEYS.selectedCameraId, v);
+      if (streamRef.current) {
+        await stopScan();
+        await startScan();
+      }
+    },
+    [stopScan, startScan],
+  );
 
   // Redraw overlay on resize/rotation.
   useEffect(() => {
@@ -436,6 +560,37 @@ export default function App() {
         <input ref={fileRef} type="file" accept="image/*" hidden data-testid="file" onChange={(e) => void onStillImage(e.target.files?.[0])} />
       </div>
 
+      {videoInputs.length > 1 && (
+        <label className="field">
+          <span>Camera {calLocked ? '(locked during calibration)' : ''}</span>
+          <select
+            value={selectedCameraId ?? ''}
+            onChange={(e) => void selectCamera(e.target.value)}
+            disabled={calLocked || phase === 'starting' || phase === 'stopping'}
+            data-testid="camera-select"
+          >
+            <option value="">Default rear camera</option>
+            {videoInputs.map((d) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.label}
+                {d.likelyRear ? '' : ' (may be front)'}
+                {d.multiLens ? ' (auto-switching multi-lens)' : ''}
+              </option>
+            ))}
+          </select>
+          {videoInputs.find((d) => d.deviceId === (selectedCameraId ?? cameraInfo?.deviceId))?.multiLens && (
+            <span className="warn small">
+              This virtual multi-lens camera can switch lenses on its own, which invalidates calibration. Prefer a single lens such as "Back Camera".
+            </span>
+          )}
+        </label>
+      )}
+      {cameraInfo && !isAtLeast1080(cameraInfo.width, cameraInfo.height) && phase === 'scanning' && (
+        <p className="warn small" data-testid="res-warning">
+          Camera is running at {resolutionLabel(cameraInfo.width, cameraInfo.height)}, below the requested 1920×1080. Small tags will be harder to detect.
+        </p>
+      )}
+
       {error && (
         <p className="error" role="alert">
           {error}
@@ -448,13 +603,59 @@ export default function App() {
           Tags (tag36h11) <span data-testid="tag-count">{shown?.detections.length ?? 0}</span>
         </h2>
         {shown && shown.detections.length > 0 ? (
-          <TagTable result={shown} />
+          <>
+            <TagTable result={shown} />
+            {shown.detections.map((d) => {
+              const g = edgeGuidance(meanEdgePx(d.corners));
+              return g ? (
+                <p key={`g${d.id}`} className="warn small" data-testid="size-guidance">
+                  ID {d.id}: {g}
+                </p>
+              ) : null;
+            })}
+          </>
         ) : (
-          <p className="muted">{phase === 'scanning' ? 'Point the camera at a printed tag36h11 marker.' : 'Start a scan to detect markers.'}</p>
+          <>
+            <p className="muted">{phase === 'scanning' ? 'Point the camera at a printed tag36h11 marker.' : 'Start a scan to detect markers.'}</p>
+            {phase === 'scanning' && frameMeta && (
+              <div className="small" data-testid="miss-guidance">
+                <p className="muted">
+                  No tag in {missStats.empty}/{missStats.frames} recent frames. If a tag is visible but not detected it is likely too small (under ~60 px
+                  across), blurred, cut off, glared or poorly lit. Move closer, use a larger print, or add even light.
+                </p>
+                {frameAdvice(frameMeta.quality).map((a) => (
+                  <p key={a} className="warn small">
+                    {a}
+                  </p>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </section>
 
       <PosePanel scanning={phase === 'scanning'} calibration={calibration} engine={poseEngine} engineError={poseError} frame={framePoses} />
+
+      <MeasurementPanel
+        frame={phase === 'scanning' ? framePoses : null}
+        calibration={calibration}
+        cameraLabel={cameraInfo?.label ?? ''}
+        records={measurements}
+        newId={newSessionId}
+        onSave={saveMeasurement}
+        onClear={clearMeasurements}
+      />
+
+      <CheckerboardPanel
+        scanning={phase === 'scanning'}
+        camera={toIdentity(cameraInfo)}
+        grab={grabGray}
+        loadCv={loadCv}
+        newId={newSessionId}
+        onSave={saveCheckerboard}
+        onLockChange={onLockChange}
+        onPreview={onBoardPreview}
+      />
 
       <CalibrationPanel
         scanning={phase === 'scanning'}
@@ -466,6 +667,7 @@ export default function App() {
         calibration={calibration}
         onSave={saveCalibration}
         onDelete={deleteCalibration}
+        onLockChange={onLockChange}
       />
 
       {stillUrl && (
@@ -517,8 +719,30 @@ export default function App() {
           <dd>{String(cam.secureContext)}</dd>
           <dt>getUserMedia</dt>
           <dd>{cam.supported ? 'supported' : 'unsupported'}</dd>
-          <dt>Camera</dt>
-          <dd>{cameraInfo ? `${cameraInfo.width}×${cameraInfo.height} ${cameraInfo.facingMode ?? 'facing n/a'} ${fmt(cameraInfo.frameRate, 0)}fps` : '–'}</dd>
+          <dt>Requested</dt>
+          <dd>
+            {CAMERA_REQUEST.width}×{CAMERA_REQUEST.height} @ {CAMERA_REQUEST.frameRate} fps (ideal)
+          </dd>
+          <dt>Actual camera</dt>
+          <dd data-testid="cam-actual">
+            {cameraInfo ? `${resolutionLabel(cameraInfo.width, cameraInfo.height)} · ${fmt(cameraInfo.frameRate, 0)} fps · ${cameraInfo.facingMode ?? 'facing n/a'}` : '–'}
+          </dd>
+          <dt>Camera start</dt>
+          <dd className="wrap small" data-testid="cam-report">
+            {cameraReport
+              ? `accepted ${cameraReport.acceptedConstraint} · initial ${cameraReport.initial.width}×${cameraReport.initial.height} · upgrade ${cameraReport.upgrade}${cameraReport.upgradeError ? ` (${cameraReport.upgradeError})` : ''}`
+              : '–'}
+          </dd>
+          <dt>Capabilities</dt>
+          <dd className="wrap small">
+            {cameraReport?.capabilities
+              ? `max ${cameraReport.capabilities.width?.max ?? '?'}×${cameraReport.capabilities.height?.max ?? '?'} · fps ≤ ${cameraReport.capabilities.frameRate?.max ?? '?'} · zoom ${cameraReport.capabilities.zoom ? `${cameraReport.capabilities.zoom.min}–${cameraReport.capabilities.zoom.max}` : 'n/a'}`
+              : cameraReport
+                ? 'getCapabilities() not available'
+                : '–'}
+          </dd>
+          <dt>Zoom</dt>
+          <dd>{cameraInfo?.zoom != null ? `${cameraInfo.zoom}×${cameraReport?.zoomLocked != null ? ' (locked)' : ''}` : 'not exposed'}</dd>
           <dt>Camera label</dt>
           <dd className="wrap">{cameraInfo?.label || '–'}</dd>
           <dt>WebAssembly / Worker</dt>
@@ -533,8 +757,29 @@ export default function App() {
           </dd>
           <dt>Detect time</dt>
           <dd>{detStats?.lastProcessingMs != null ? `${detStats.lastProcessingMs.toFixed(0)} ms` : '–'}</dd>
-          <dt>Detector frame</dt>
-          <dd>{result ? `${result.frameWidth}×${result.frameHeight} gray` : '–'}</dd>
+          <dt>Processing frame</dt>
+          <dd data-testid="proc-res">
+            {result ? `${result.frameWidth}×${result.frameHeight} gray` : '–'}
+            {frameMeta ? ` from ${frameMeta.sourceWidth}×${frameMeta.sourceHeight} video (limit ${frameMeta.maxSide} px, never upscaled)` : ''}
+          </dd>
+          <dt>Detector params</dt>
+          <dd className="small">
+            decimate {DEFAULT_DETECTOR_PARAMS.quadDecimate} · sigma {DEFAULT_DETECTOR_PARAMS.quadSigma} · refineEdges {String(DEFAULT_DETECTOR_PARAMS.refineEdges)} · sharpening{' '}
+            {DEFAULT_DETECTOR_PARAMS.decodeSharpening}
+          </dd>
+          <dt>Adaptive mode</dt>
+          <dd className="small" data-testid="adaptive">
+            {frameMeta ? `every ${frameMeta.intervalMs} ms · capture ${frameMeta.captureMs.toFixed(0)} ms${calLocked ? ' · resolution locked (calibrating)' : ''}` : '–'}
+            {adaptiveLog ? ` · last: ${adaptiveLog}` : ''}
+          </dd>
+          <dt>Frame quality</dt>
+          <dd className="small">
+            {frameMeta
+              ? `mean ${frameMeta.quality.mean.toFixed(0)} · contrast σ ${frameMeta.quality.std.toFixed(0)} · sharpness ${frameMeta.quality.sharpness.toFixed(1)} · clipped ${(frameMeta.quality.clipped * 100).toFixed(0)}%`
+              : '–'}
+          </dd>
+          <dt>Missed frames</dt>
+          <dd>{missStats.frames ? `${missStats.empty}/${missStats.frames} recent frames without a tag` : '–'}</dd>
           <dt>DeviceMotionEvent</dt>
           <dd>
             {caps.motionEvent ? 'present' : 'absent'}
@@ -583,6 +828,9 @@ function TagTable({ result }: { result: DetectionResult }) {
             <strong>ID {d.id}</strong>
             <span>margin {d.decisionMargin.toFixed(1)}</span>
             <span>hamming {d.hamming}</span>
+            <span data-testid="edge-px" className={`edge ${edgeCategory(meanEdgePx(d.corners))}`}>
+              edge {meanEdgePx(d.corners).toFixed(0)} px ({edgeCategory(meanEdgePx(d.corners))})
+            </span>
           </div>
           <div className="mono small">
             {d.corners.map((c, j) => (
@@ -594,8 +842,9 @@ function TagTable({ result }: { result: DetectionResult }) {
         </div>
       ))}
       <p className="muted small">
-        Pixel coordinates in the {result.frameWidth}×{result.frameHeight} detector frame · {result.processingTimeMs.toFixed(0)} ms. 2D detector output; metric pose
-        (if calibrated) is shown below.
+        Pixel coordinates in the {result.frameWidth}×{result.frameHeight} detector frame · {result.processingTimeMs.toFixed(0)} ms. Mean edge{' '}
+        {(result.detections.reduce((s, d) => s + meanEdgePx(d.corners), 0) / Math.max(1, result.detections.length)).toFixed(0)} px. Edge categories (heuristic): under 60
+        px insufficient/borderline, 60–99 marginal, 100+ better. 2D detector output; metric pose (if calibrated) is shown below.
       </p>
     </div>
   );

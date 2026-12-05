@@ -6,7 +6,7 @@
 import { resolveIntrinsics } from '../calibration/quickCalibration';
 import type { DetectionResult } from '../detection/types';
 import type { CameraCalibration, CameraIdentity, FrameIntrinsics, MarkerPose, PoseOutcome } from '../geometry/types';
-import { loadOpenCv } from './opencv';
+import { loadOpenCv, type CvModule } from './opencv';
 import { PoseEstimator } from './poseEstimator';
 
 export type PoseEngineState = 'not-loaded' | 'loading' | 'ready' | 'error';
@@ -24,6 +24,8 @@ export interface FramePoses {
 
 export class PoseService {
   private estimator: PoseEstimator | null = null;
+  /** Loaded OpenCV module (shared with checkerboard calibration). */
+  cv: CvModule | null = null;
   private loading: Promise<PoseEstimator> | null = null;
   private previous = new Map<number, MarkerPose>();
   state: PoseEngineState = 'not-loaded';
@@ -46,6 +48,7 @@ export class PoseService {
     this.state = 'loading';
     this.loading ??= loadOpenCv()
       .then((cv) => {
+        this.cv = cv;
         this.estimator = new PoseEstimator(cv);
         this.state = 'ready';
         return this.estimator;
@@ -69,7 +72,7 @@ export class PoseService {
     const r = resolveIntrinsics(calibration, result.frameWidth, result.frameHeight, camera);
     if (!r.ok) return { ...base, intrinsics: null, blocked: r.reason, warnings: [], outcomes: [] };
     const warnings = [...r.warnings];
-    if (Math.abs(tagSizeMm - calibration.tagSizeMm) > 0.01)
+    if (calibration.source === 'quick-approximate' && Math.abs(tagSizeMm - calibration.tagSizeMm) > 0.01)
       warnings.push(`Pose uses tag size ${tagSizeMm} mm; calibration used ${calibration.tagSizeMm} mm. Make sure the printed tags match.`);
     const outcomes = result.detections.map((det) => {
       const prev = this.previous.get(det.id) ?? null;

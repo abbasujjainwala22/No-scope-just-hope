@@ -1,3 +1,4 @@
+import type { CameraStartReport } from '../camera/camera';
 import type { TagDetection } from '../detection/types';
 import type { SensorSample } from '../motion/motion';
 import type { CameraCalibration, MarkerPose, RoomGeometry } from '../geometry/types';
@@ -18,6 +19,8 @@ export interface ScanSession {
   tagSizeMm?: number | null;
   /** Frame size passed to the detector / PnP (Sprint 2). */
   processing?: { width: number; height: number; maxSide: number } | null;
+  /** Requested vs actual camera settings at session start. */
+  cameraReport?: CameraStartReport | null;
   geometry: RoomGeometry | null;
 }
 
@@ -50,4 +53,5 @@ export interface SettingRecord {
 export const SETTING_KEYS = {
   activeCalibrationId: 'activeCalibrationId',
   tagSizeMm: 'tagSizeMm',
+  selectedCameraId: 'selectedCameraId',
 } as const;

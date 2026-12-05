@@ -24,6 +24,8 @@ export interface CameraIdentity {
   /** Track resolution reported by getSettings() at calibration time. */
   trackWidth: number;
   trackHeight: number;
+  /** Track zoom from getSettings(), when the browser exposes it (Sprint 3). */
+  zoom?: number | null;
 }
 
 export interface CalibrationSample {
@@ -58,17 +60,27 @@ export interface SampleMetrics {
   hamming: number;
 }
 
-export type CalibrationQuality = 'single-sample' | 'consistent' | 'fair' | 'inconsistent';
+export type CalibrationQuality = 'single-sample' | 'consistent' | 'fair' | 'inconsistent' | 'good' | 'acceptable' | 'poor';
 
 /**
- * Pinhole intrinsics valid for one processing resolution of one camera.
- * Only 'quick-approximate' exists today.
+ * Pixel coordinate convention of stored intrinsics.
+ *  - 'apriltag': continuous coordinates, pixel i spans [i, i+1) (centre i+0.5).
+ *    AprilTag detector corners use this.
+ *  - 'opencv': pixel centre at integer i. calibrateCamera / cornerSubPix use this.
+ * resolveIntrinsics converts everything to 'apriltag' for pose estimation.
  */
-export interface CameraCalibration {
+export type PixelConvention = 'apriltag' | 'opencv';
+
+/** Pinhole intrinsics valid for one processing resolution of one camera. */
+export type CameraCalibration = QuickCalibration | CheckerboardCalibration;
+
+export interface QuickCalibration {
   id: string;
   schemaVersion: 1;
   source: 'quick-approximate';
   label: 'QUICK APPROXIMATE CALIBRATION';
+  /** Absent on Sprint 2 records, which used the AprilTag convention. */
+  pixelConvention?: 'apriltag';
   createdAt: number;
   camera: CameraIdentity;
   processingWidth: number;
@@ -86,6 +98,66 @@ export interface CameraCalibration {
   /** Row-major 3x3 camera matrix at processing resolution. */
   cameraMatrix: Mat3;
   consistency: { fxSpreadPct: number | null; fySpreadPct: number | null; quality: CalibrationQuality };
+}
+
+export interface CheckerboardSpec {
+  /** Squares across × down (10 × 7 → 9 × 6 inner corners). */
+  squaresX: number;
+  squaresY: number;
+  squareMm: number;
+}
+
+export interface CheckerboardView {
+  capturedAt: number;
+  frameWidth: number;
+  frameHeight: number;
+  /** Inner corners row-major (innerX per row), 'opencv' pixel convention. */
+  corners: Point2[];
+  innerX: number;
+  innerY: number;
+  /** Median 10–90 % edge rise width (px) across board edges; lower = sharper. */
+  blurPx: number;
+  /** Median square size in pixels. */
+  squarePx: number;
+  /** Descriptor used for redundancy checks. */
+  descriptor: number[];
+  /** Filled after calibration. */
+  reprojectionErrorPx?: number;
+}
+
+export interface CheckerboardCalibration {
+  id: string;
+  schemaVersion: 1;
+  source: 'checkerboard';
+  label: 'CHECKERBOARD CALIBRATION';
+  pixelConvention: 'opencv';
+  createdAt: number;
+  camera: CameraIdentity;
+  processingWidth: number;
+  processingHeight: number;
+  board: CheckerboardSpec;
+  views: CheckerboardView[];
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+  principalPointSource: 'calibrated';
+  /** OpenCV order [k1, k2, p1, p2, k3]. */
+  distortion: [number, number, number, number, number];
+  distortionSource: 'calibrated';
+  /** Flags passed to calibrateCameraExtended, e.g. ['CALIB_FIX_K3']. */
+  flags: string[];
+  cameraMatrix: Mat3;
+  /** Overall RMS reprojection error returned by calibrateCameraExtended (px). */
+  rmsPx: number;
+  perViewErrorsPx: number[];
+  /** 1σ estimates for fx, fy, cx, cy, k1, k2, p1, p2, k3 from OpenCV. */
+  stdDev: { fx: number; fy: number; cx: number; cy: number; k: number[] };
+  /** Fraction of a 4×4 image grid touched by at least one board view. */
+  coverage: number;
+  /** Max out-of-plane tilt among views (deg, approximate). */
+  maxTiltDeg: number;
+  consistency: { fxSpreadPct: null; fySpreadPct: null; quality: CalibrationQuality };
 }
 
 /** Intrinsics actually used for one frame (possibly scaled from the calibration). */

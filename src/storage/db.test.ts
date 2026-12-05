@@ -54,7 +54,7 @@ describe('ScanStore', () => {
     expect(await store.getSetting<string>(SETTING_KEYS.activeCalibrationId)).toBe('cal-1');
     const got = await store.getCalibration('cal-1');
     expect(got?.cameraMatrix).toEqual([950, 0, 640, 0, 950, 360, 0, 0, 1]);
-    expect(got?.samples[0].distanceMm).toBe(500);
+    expect(got?.source === 'quick-approximate' && got.samples[0].distanceMm).toBe(500);
     expect(got?.distortion).toEqual([0, 0, 0, 0, 0]);
     await store.addPoses([{ sessionId: 'a', source: 'camera', tagId: 4, translationMm: [1, 2, 3], reprojection: { rmsPx: 0.4 } } as unknown as PoseRecord]);
     const poses = await store.getPoses('a');
@@ -62,6 +62,16 @@ describe('ScanStore', () => {
     expect(poses[0].reprojection.rmsPx).toBe(0.4);
     await store.clearAll();
     expect(await store.listCalibrations()).toEqual([]);
+    store.close();
+  });
+
+  it('persists measurement records (v3)', async () => {
+    const store = await ScanStore.open(indexedDB, `t-${Math.random()}`);
+    await store.putMeasurement({ id: 'm1', createdAt: 2, label: 'a', samples: [], stats: { n: 0 } } as never);
+    await store.putMeasurement({ id: 'm0', createdAt: 1, label: 'b', samples: [], stats: { n: 0 } } as never);
+    expect((await store.listMeasurements()).map((m) => m.id)).toEqual(['m0', 'm1']);
+    await store.clearMeasurements();
+    expect(await store.listMeasurements()).toEqual([]);
     store.close();
   });
 
@@ -84,6 +94,8 @@ describe('ScanStore', () => {
     expect((await store.getSession('old'))?.id).toBe('old');
     await store.addPoses([{ sessionId: 'old', tagId: 1 } as unknown as PoseRecord]);
     expect(await store.getPoses('old')).toHaveLength(1);
+    await store.putMeasurement({ id: 'm', createdAt: 1 } as never);
+    expect(await store.listMeasurements()).toHaveLength(1);
     store.close();
   });
 });

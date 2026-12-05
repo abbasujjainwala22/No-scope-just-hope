@@ -16,6 +16,13 @@ export interface CvMat {
   delete(): void;
 }
 
+export interface CvMatVector {
+  push_back(m: CvMat): void;
+  get(i: number): CvMat;
+  size(): number;
+  delete(): void;
+}
+
 export interface CvModule {
   Mat: { new (): CvMat; zeros(rows: number, cols: number, type: number): CvMat };
   matFromArray(rows: number, cols: number, type: number, data: number[]): CvMat;
@@ -25,6 +32,32 @@ export interface CvModule {
   projectPoints(obj: CvMat, rvec: CvMat, tvec: CvMat, K: CvMat, D: CvMat, out: CvMat): void;
   Rodrigues(src: CvMat, dst: CvMat): void;
   exceptionFromPtr?: (ptr: number) => { msg: string };
+  /** Present in this build (verified); findChessboardCorners / cornerSubPix / calibrateCamera are NOT. */
+  calibrateCameraExtended?: (
+    objectPoints: CvMatVector,
+    imagePoints: CvMatVector,
+    imageSize: unknown,
+    K: CvMat,
+    D: CvMat,
+    rvecs: CvMatVector,
+    tvecs: CvMatVector,
+    stdDevIntrinsics: CvMat,
+    stdDevExtrinsics: CvMat,
+    perViewErrors: CvMat,
+    flags: number,
+    criteria: unknown,
+  ) => number;
+  findChessboardCorners?: unknown;
+  cornerSubPix?: unknown;
+  calibrateCamera?: unknown;
+  MatVector?: new () => CvMatVector;
+  Size?: new (w: number, h: number) => unknown;
+  TermCriteria?: new (type: number, maxCount: number, eps: number) => unknown;
+  TermCriteria_COUNT?: number;
+  TermCriteria_EPS?: number;
+  CALIB_FIX_K3?: number;
+  CV_32FC2?: number;
+  CV_32FC3?: number;
   CV_64F: number;
   CV_64FC2: number;
   CV_64FC3: number;
@@ -41,6 +74,10 @@ export interface CvCapabilities {
   solvePnPGeneric: boolean;
   ippeSquare: boolean;
   ippe: boolean;
+  calibrateCameraExtended: boolean;
+  findChessboardCorners: boolean;
+  cornerSubPix: boolean;
+  calibrateCamera: boolean;
 }
 
 export function cvCapabilities(cv: Partial<CvModule>): CvCapabilities {
@@ -52,6 +89,10 @@ export function cvCapabilities(cv: Partial<CvModule>): CvCapabilities {
     solvePnPGeneric: typeof cv.solvePnPGeneric === 'function',
     ippeSquare: typeof cv.SOLVEPNP_IPPE_SQUARE === 'number',
     ippe: typeof cv.SOLVEPNP_IPPE === 'number',
+    calibrateCameraExtended: typeof cv.calibrateCameraExtended === 'function' && typeof cv.MatVector === 'function' && typeof cv.TermCriteria === 'function',
+    findChessboardCorners: typeof cv.findChessboardCorners === 'function',
+    cornerSubPix: typeof cv.cornerSubPix === 'function',
+    calibrateCamera: typeof cv.calibrateCamera === 'function',
   };
 }
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CALIBRATION_LIMITS,
   analyseCorners,
@@ -25,6 +25,8 @@ interface Props {
   calibration: CameraCalibration | null;
   onSave: (samples: CalibrationSample[]) => Promise<void>;
   onDelete: () => Promise<void>;
+  /** Called with true while samples are being collected (fixes processing resolution and camera). */
+  onLockChange?: (locked: boolean) => void;
 }
 
 const MAX_FRAME_AGE_MS = 1200;
@@ -37,38 +39,55 @@ export function CalibrationStatus({ calibration, result, camera }: Pick<Props, '
   if (!calibration)
     return (
       <p className="status uncal" data-testid="calibration-status">
-        UNCALIBRATED. No metric pose. Run the quick calibration below.
+        UNCALIBRATED. No metric pose. Run the checkerboard calibration (recommended) or the quick approximate calibration.
       </p>
     );
   const c = calibration;
+  const board = c.source === 'checkerboard';
   return (
     <div data-testid="calibration-status">
-      <p className={`status ${check && !check.ok ? 'bad' : 'approx'}`}>
-        {c.label} · quality <strong>{c.consistency.quality}</strong> · {c.samples.length} sample{c.samples.length === 1 ? '' : 's'}
+      <p className={`status ${check && !check.ok ? 'bad' : board ? 'good' : 'approx'}`}>
+        {c.label} · quality <strong>{c.consistency.quality}</strong> ·{' '}
+        {c.source === 'checkerboard' ? `${c.views.length} views · RMS ${c.rmsPx.toFixed(3)} px` : `${c.samples.length} sample${c.samples.length === 1 ? '' : 's'}`}
       </p>
       <dl className="grid">
         <dt>Source</dt>
-        <dd>{c.source} (not a laboratory calibration)</dd>
+        <dd>{board ? 'checkerboard (OpenCV calibrateCameraExtended)' : `${c.source} (not a laboratory calibration)`}</dd>
         <dt>fx, fy</dt>
         <dd data-testid="cal-f">
           {f1(c.fx)}, {f1(c.fy)} px
+          {c.source === 'checkerboard' && ` (±${c.stdDev.fx.toFixed(1)}, ±${c.stdDev.fy.toFixed(1)})`}
         </dd>
         <dt>cx, cy</dt>
         <dd>
-          {f1(c.cx)}, {f1(c.cy)} px (assumed image centre)
+          {f1(c.cx)}, {f1(c.cy)} px {board ? '(calibrated, OpenCV pixel-centre convention)' : '(assumed image centre)'}
         </dd>
-        <dt>Distortion</dt>
-        <dd>0, 0, 0, 0, 0 (assumed zero)</dd>
+        <dt>Distortion k1 k2 p1 p2 k3</dt>
+        <dd className="mono small" data-testid="cal-dist">
+          {board ? c.distortion.map((v) => v.toFixed(4)).join(', ') + ' (k3 fixed 0)' : '0, 0, 0, 0, 0 (assumed zero)'}
+        </dd>
         <dt>Calibrated at</dt>
         <dd>
-          {c.processingWidth}×{c.processingHeight} processing · {c.camera.trackWidth}×{c.camera.trackHeight} stream
+          {c.processingWidth}×{c.processingHeight} processing · {c.camera.trackWidth}×{c.camera.trackHeight} capture
+          {c.camera.zoom != null ? ` · zoom ${c.camera.zoom}×` : ''}
         </dd>
         <dt>Camera</dt>
         <dd className="wrap">{c.camera.label || c.camera.deviceId || 'unknown'}</dd>
-        <dt>Spread fx / fy</dt>
-        <dd>
-          {c.consistency.fxSpreadPct == null ? 'n/a (1 sample)' : `${f1(c.consistency.fxSpreadPct)}% / ${f1(c.consistency.fySpreadPct)}%`}
-        </dd>
+        {c.source === 'checkerboard' ? (
+          <>
+            <dt>Coverage / max tilt</dt>
+            <dd>
+              {(c.coverage * 100).toFixed(0)}% of image · {c.maxTiltDeg.toFixed(0)}°
+            </dd>
+            <dt>Per-view error</dt>
+            <dd className="mono small">{c.perViewErrorsPx.map((e) => e.toFixed(2)).join(' ')} px</dd>
+          </>
+        ) : (
+          <>
+            <dt>Spread fx / fy</dt>
+            <dd>{c.consistency.fxSpreadPct == null ? 'n/a (1 sample)' : `${f1(c.consistency.fxSpreadPct)}% / ${f1(c.consistency.fySpreadPct)}%`}</dd>
+          </>
+        )}
         <dt>Created</dt>
         <dd>{new Date(c.createdAt).toLocaleString()}</dd>
       </dl>
@@ -85,6 +104,8 @@ export function CalibrationPanel(props: Props) {
   const [samples, setSamples] = useState<CalibrationSample[]>([]);
   const [messages, setMessages] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const { onLockChange } = props;
+  useEffect(() => onLockChange?.(open && samples.length > 0), [open, samples.length, onLockChange]);
 
   const fresh = !!result && resultAt !== null && Date.now() - resultAt < MAX_FRAME_AGE_MS;
   const live = useMemo(() => {
@@ -125,7 +146,7 @@ export function CalibrationPanel(props: Props) {
   return (
     <section className="card" data-testid="calibration">
       <h2>
-        Camera calibration <span className="badge">QUICK APPROXIMATE</span>
+        Camera calibration status / quick fallback <span className="badge">QUICK APPROXIMATE</span>
       </h2>
       <CalibrationStatus calibration={calibration} result={result} camera={camera} />
 
@@ -151,7 +172,7 @@ export function CalibrationPanel(props: Props) {
       </dl>
 
       <button className="btn secondary small" onClick={() => setOpen(!open)} data-testid="cal-toggle">
-        {open ? 'Hide calibration wizard' : calibration ? 'Recalibrate' : 'Start quick calibration'}
+        {open ? 'Hide quick calibration wizard' : 'Start quick approximate calibration'}
       </button>
 
       {open && (
