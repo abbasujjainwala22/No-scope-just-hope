@@ -16,7 +16,7 @@ export default function FloorPlan3D({ rooms }: { rooms: Room[] }) {
     roomsRef.current = rooms;
   });
   // Rebuild the scene only when something that is drawn changes, not on every render.
-  const signature = JSON.stringify(rooms.map((r) => [r.id, r.dimensions, roomStatus(r).status]));
+  const signature = JSON.stringify(rooms.map((r) => [r.id, r.dimensions, r.footprint, roomStatus(r).status]));
 
   useEffect(() => {
     const el = ref.current;
@@ -58,6 +58,37 @@ export default function FloorPlan3D({ rooms }: { rooms: Room[] }) {
         opacity: 0.4,
       });
       disposables.push(floorMat, wallMat);
+      const outline = p.outline;
+      if (outline) {
+        const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+        const slab = new THREE.ShapeGeometry(shape);
+        disposables.push(slab);
+        const floor = new THREE.Mesh(slab, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        group.add(floor);
+        outline.forEach(([x, z], i) => {
+          const [nx, nz] = outline[(i + 1) % outline.length];
+          const wall = new THREE.BoxGeometry(Math.hypot(nx - x, nz - z), p.h, WALL);
+          disposables.push(wall);
+          const mesh = new THREE.Mesh(wall, wallMat);
+          mesh.position.set((x + nx) / 2, p.h / 2, (z + nz) / 2);
+          mesh.rotation.y = -Math.atan2(nz - z, nx - x);
+          group.add(mesh);
+        });
+        const footprint = p.room.footprint;
+        if (footprint?.scenePoints?.length) {
+          const dx = outline[0][0] - footprint.corners[0][0];
+          const dz = outline[0][1] - footprint.corners[0][1];
+          const cloud = new THREE.BufferGeometry();
+          cloud.setAttribute('position', new THREE.Float32BufferAttribute(
+            footprint.scenePoints.flatMap(([x, y, z]) => [x + dx, y, z + dz]), 3,
+          ));
+          const dots = new THREE.PointsMaterial({ color: 0x0e7490, size: 0.045, opacity: 0.65, transparent: true });
+          disposables.push(cloud, dots);
+          group.add(new THREE.Points(cloud, dots));
+        }
+        continue;
+      }
       const cx = p.x + p.w / 2;
       const cz = p.y + p.d / 2;
       box(p.w - 0.02, 0.06, p.d - 0.02, floorMat, cx, 0.03, cz);

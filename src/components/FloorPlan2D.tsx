@@ -28,7 +28,7 @@ export function FloorPlan2D({ rooms, units, onRoomClick, compact }: { rooms: Roo
       className="w-full rounded-2xl bg-white ring-1 ring-slate-200"
       style={{ maxHeight: compact ? 220 : 480 }}
       role="img"
-      aria-label="Schematic floor plan"
+      aria-label={layout.rooms.some((p) => p.outline) ? 'Photogrammetry floor plan' : 'Schematic floor plan'}
     >
       <defs>
         <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse">
@@ -49,7 +49,8 @@ export function FloorPlan2D({ rooms, units, onRoomClick, compact }: { rooms: Roo
             role={onRoomClick ? 'button' : undefined}
             aria-label={`${p.room.name}, ${status.replace('_', ' ')}`}
           >
-            <rect
+            {p.outline ? <polygon points={p.outline.map(([x, y]) => `${x},${y}`).join(' ')}
+              fill={style.fill} stroke="#334155" strokeWidth={WALL} className="transition-opacity hover:opacity-80" /> : <rect
               x={p.x + WALL / 2}
               y={p.y + WALL / 2}
               width={p.w - WALL}
@@ -58,7 +59,7 @@ export function FloorPlan2D({ rooms, units, onRoomClick, compact }: { rooms: Roo
               stroke="#334155"
               strokeWidth={WALL}
               className="transition-opacity hover:opacity-80"
-            />
+            />}
             <text
               x={p.x + p.w / 2}
               y={p.y + p.d / 2 - (small ? 0 : base * 0.35)}
@@ -72,7 +73,7 @@ export function FloorPlan2D({ rooms, units, onRoomClick, compact }: { rooms: Roo
             </text>
             {!small && (
               <text x={p.x + p.w / 2} y={p.y + p.d / 2 + base * 0.85} textAnchor="middle" dominantBaseline="middle" fontSize={base * 0.75} fill="#64748b">
-                {p.estimated ? 'typical size' : dims}
+                {p.outline ? 'photo outline' : p.estimated ? 'typical size' : dims}
               </text>
             )}
           </g>

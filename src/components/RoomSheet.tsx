@@ -1,4 +1,4 @@
-import { ChevronRight, ShieldCheck, Trash2, Video } from 'lucide-react';
+import { ChevronRight, Map, ShieldCheck, Trash2, Video } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { captureLink } from '../lib/assessment';
@@ -6,6 +6,7 @@ import { roomTypeLabel } from '../lib/constants';
 import { questionsFor } from '../lib/rules';
 import { roomStatus } from '../lib/status';
 import { getVideo } from '../lib/storage/videos';
+import { toDisplay } from '../lib/util';
 import { useStore } from '../store';
 import type { Home, Room } from '../types';
 import { StatusBadge } from './status';
@@ -37,6 +38,8 @@ export function RoomSheet({ home, room, onClose }: { home: Home; room: Room | nu
   const floor = home.floors.find((f) => f.id === room.floorId);
   const questions = questionsFor(room.type);
   const answered = questions.filter((q) => room.answers[q.id]).length;
+  const outline = room.footprint;
+  const formatDistance = (metres: number) => `${toDisplay(metres, home.units).toFixed(home.units === 'm' ? 3 : 2)} ${home.units}`;
 
   return (
     <Sheet open onClose={onClose}>
@@ -52,6 +55,17 @@ export function RoomSheet({ home, room, onClose }: { home: Home; room: Room | nu
 
       {videoUrl && <video src={videoUrl} controls playsInline className="mb-4 aspect-video w-full rounded-xl bg-black" />}
 
+      {outline && <details className="mb-4 rounded-xl bg-slate-50 p-3 text-sm">
+        <summary className="cursor-pointer font-medium">Photo measurements</summary>
+        <ol className="mt-2 grid grid-cols-2 gap-1 text-slate-600">
+          {outline.corners.map(([x, z], i) => {
+            const [nx, nz] = outline.corners[(i + 1) % outline.corners.length];
+            return <li key={i}>Wall {i + 1} · {formatDistance(Math.hypot(nx - x, nz - z))}</li>;
+          })}
+          {outline.heightM !== null && <li>Height · {formatDistance(outline.heightM)}</li>}
+        </ol>
+      </details>}
+
       {gaps.length > 0 && status !== 'not_scanned' && (
         <div className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
           <p className="mb-1 font-medium">Still needed</p>
@@ -64,6 +78,9 @@ export function RoomSheet({ home, room, onClose }: { home: Home; room: Room | nu
       )}
 
       <div className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
+        <Row icon={<Map size={18} />} title="Photo map"
+          value={room.footprint ? `${room.footprint.corners.length} mapped corners` : 'Map this room with AprilTags'}
+          to={`/home/${home.id}/room/${room.id}/map`} />
         <Row
           icon={<Video size={18} />}
           title="Walkthrough"

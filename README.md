@@ -12,14 +12,32 @@ Homes → Create home (floors) → Home hub: floor tabs + Rooms | Plan | Report
 ```
 
 - **Rooms:** coverage per floor, a "Scan next room" button, and Complete / Partial / Not scanned states.
-- **Plan:** schematic 2D (SVG) and 3D (Three.js, lazy-loaded) plans per floor. Rooms are drawn at a
-  typical size for their type until they can be measured; `Room.dimensions` is the slot the scanner
-  fills once metric measurement exists, and nothing asks the user to type sizes in.
+- **Plan:** photo-based 2D and 3D room outlines in one coordinate frame per floor. A floor
+  without photo maps still shows a schematic arrangement with typical room sizes.
 - **Report:** rule-based risks (why, fix, code reference) kept separate from missing information
   ("Not sure" answers, unscanned rooms), with a score that states its confidence.
 - **Demo:** "Try a demo home" loads a two-floor sample.
 
 Homes are kept in localStorage and walkthrough videos in IndexedDB (`homescore-media`). No backend.
+
+## Map a floor with photos
+
+1. Add the rooms in HomeScore. In **Plan**, choose **Map [room] with photos**.
+2. Set the camera's landscape horizontal FOV and the measured AprilTag black square
+   size. The default 53° and 95.5 mm match the Windows Python demo. Keep each 36h11
+   tag fixed and give it a unique ID. Mount the first anchor vertically with the tag upright.
+3. Take a photo that shows an anchor tag and the floor corner, then tap the exact corner
+   on the frozen photo. Step sideways 0.3–0.6 m and mark the same point in a second photo.
+   Repeat in order around the room. A ceiling point is optional.
+4. At a doorway, take a photo that shows both an existing mapped tag and the next tag.
+   This links the next room into the same floor coordinates. Save the room to retain the
+   linked tags and outline. Repeat for the other rooms on the floor.
+
+The browser's OpenCV backend estimates camera poses from tags and triangulates the marked
+points. ORB feature matches also create a sparse point cloud where the photos overlap.
+Both the 2D plan and 3D view use the saved room geometry. Photo-based dimensions are
+estimates. Check wall lengths and a cross-room span against independent measurements
+before using them for a ±10 mm requirement.
 
 | Folder | Responsibility |
 | --- | --- |
@@ -73,6 +91,7 @@ detector's corners in the processing frame (longest side 1280 px). The intrinsic
 from a **quick approximate calibration**: focal length from a tape-measured distance,
 principal point assumed at the image centre, zero distortion assumed. This is not a
 laboratory calibration and accuracy is not verified. Motion values are raw sensor
-readings, not a position. Room reconstruction is Sprint 3.
+readings, not a position. The photo mapper uses its own per-camera FOV setting and does
+not require motion permission.
 
 `npm run e2e:pose` runs calibration and pose in real Chrome with a synthetic fake camera (fx = 1000 px).

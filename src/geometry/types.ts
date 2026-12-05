@@ -62,13 +62,13 @@ export type CalibrationQuality = 'single-sample' | 'consistent' | 'fair' | 'inco
 
 /**
  * Pinhole intrinsics valid for one processing resolution of one camera.
- * Only 'quick-approximate' exists today.
+ * Quick samples or a manually configured lens field of view.
  */
 export interface CameraCalibration {
   id: string;
   schemaVersion: 1;
-  source: 'quick-approximate';
-  label: 'QUICK APPROXIMATE CALIBRATION';
+  source: 'quick-approximate' | 'manual-fov';
+  label: 'QUICK APPROXIMATE CALIBRATION' | 'MANUAL FOV';
   createdAt: number;
   camera: CameraIdentity;
   processingWidth: number;

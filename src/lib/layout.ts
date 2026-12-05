@@ -10,6 +10,7 @@ export interface PlacedRoom {
   h: number;
   /** True when the room hasn't been measured and is drawn at the typical size for its type. */
   estimated: boolean;
+  outline?: [number, number][];
 }
 
 export interface FloorLayout {
@@ -23,6 +24,22 @@ export interface FloorLayout {
  * We only know each room's size, not where it sits, so the plan says so.
  */
 export function layoutFloor(rooms: Room[]): FloorLayout {
+  const mapped = rooms.flatMap((room) => room.footprint ? [{ room, footprint: room.footprint }] : []);
+  if (mapped.length) {
+    const points = mapped.flatMap(({ footprint }) => footprint.corners);
+    const minX = Math.min(...points.map(([x]) => x));
+    const minY = Math.min(...points.map(([, y]) => y));
+    const placed = mapped.map(({ room, footprint }): PlacedRoom => {
+      const outline = footprint.corners.map(([x, y]): [number, number] => [x - minX, y - minY]);
+      const x = Math.min(...outline.map(([px]) => px));
+      const y = Math.min(...outline.map(([, py]) => py));
+      return { room, outline, x, y, w: Math.max(...outline.map(([px]) => px)) - x,
+        d: Math.max(...outline.map(([, py]) => py)) - y, h: footprint.heightM ?? DEFAULT_HEIGHT, estimated: false };
+    });
+    return { rooms: placed, width: Math.max(...placed.map((p) => p.x + p.w)),
+      depth: Math.max(...placed.map((p) => p.y + p.d)) };
+  }
+
   const sized = rooms.map((room) => ({
     room,
     w: room.dimensions?.length || TYPICAL_SIZE[room.type][0],

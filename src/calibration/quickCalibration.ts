@@ -227,6 +227,34 @@ export type IntrinsicsResult =
   | { ok: true; intrinsics: FrameIntrinsics; warnings: string[] }
   | { ok: false; reason: string };
 
+/** Same centred pinhole model as the Python AprilTag demo. */
+export function buildFovCalibration(camera: CameraIdentity, width: number, height: number, degrees: number, tagSizeMm: number): CameraCalibration {
+  const focal = Math.max(width, height) / (2 * Math.tan(degrees * Math.PI / 360));
+  const cx = width / 2;
+  const cy = height / 2;
+  return {
+    id: `fov-${degrees}-${width}x${height}`,
+    schemaVersion: 1,
+    source: 'manual-fov',
+    label: 'MANUAL FOV',
+    createdAt: Date.now(),
+    camera,
+    processingWidth: width,
+    processingHeight: height,
+    tagSizeMm,
+    samples: [],
+    fx: focal,
+    fy: focal,
+    cx,
+    cy,
+    principalPointSource: 'image-centre-approximation',
+    distortion: [0, 0, 0, 0, 0],
+    distortionSource: 'assumed-zero',
+    cameraMatrix: [focal, 0, cx, 0, focal, cy, 0, 0, 1],
+    consistency: { fxSpreadPct: null, fySpreadPct: null, quality: 'single-sample' },
+  };
+}
+
 /**
  * Intrinsics for a given processing frame. Uniform rescaling is exact for
  * AprilTag's continuous pixel coordinates (u' = s·u). A different aspect

@@ -1,3 +1,5 @@
+import type { FloorAnchors, RoomFootprint } from './geometry/photogrammetry';
+
 export type RoomType = 'bedroom' | 'kitchen' | 'bathroom' | 'living' | 'stairs' | 'hallway' | 'garage' | 'other';
 
 export type HomeType = 'house' | 'apartment' | 'townhouse';
@@ -38,6 +40,7 @@ export interface Room {
   type: RoomType;
   capture: Capture | null;
   dimensions: Dimensions | null;
+  footprint?: RoomFootprint;
   answers: Record<string, Answer>;
   createdAt: string;
   updatedAt: string;
@@ -47,6 +50,7 @@ export interface Floor {
   id: string;
   name: string;
   level: number;
+  anchors?: FloorAnchors;
 }
 
 export interface Home {

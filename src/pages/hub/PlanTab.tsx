@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from 'react';
 import { FloorPlan2D } from '../../components/FloorPlan2D';
 import { RoomSheet } from '../../components/RoomSheet';
 import { Legend } from '../../components/status';
+import { LinkButton } from '../../components/ui';
 import { cx } from '../../lib/util';
 import type { Floor, Home } from '../../types';
 
@@ -13,7 +14,8 @@ export function PlanTab({ home, floor }: { home: Home; floor: Floor }) {
   const [mode, setMode] = useState<'2d' | '3d'>('2d');
   const [openId, setOpenId] = useState<string | null>(null);
   const rooms = home.rooms.filter((r) => r.floorId === floor.id);
-  const measured = rooms.filter((r) => r.dimensions).length;
+  const measured = rooms.filter((r) => r.footprint).length;
+  const next = rooms.find((r) => !r.footprint);
 
   return (
     <>
@@ -21,7 +23,7 @@ export function PlanTab({ home, floor }: { home: Home; floor: Floor }) {
         <div>
           <h2 className="font-semibold">{floor.name}</h2>
           <p className="text-xs text-slate-500">
-            {rooms.length} room{rooms.length === 1 ? '' : 's'} · {measured ? `${measured} measured` : 'typical sizes'}
+            {measured}/{rooms.length} rooms mapped
           </p>
         </div>
         <div className="flex rounded-xl bg-slate-200/70 p-1">
@@ -40,6 +42,8 @@ export function PlanTab({ home, floor }: { home: Home; floor: Floor }) {
         </div>
       </div>
 
+      {next && <LinkButton className="mb-3" block to={`/home/${home.id}/room/${next.id}/map`}>Map {next.name} with photos</LinkButton>}
+
       {mode === '2d' ? (
         <FloorPlan2D rooms={rooms} units={home.units} onRoomClick={(r) => setOpenId(r.id)} />
       ) : rooms.length === 0 ? (
@@ -57,8 +61,9 @@ export function PlanTab({ home, floor }: { home: Home; floor: Floor }) {
       <p className="mt-4 flex gap-2 rounded-xl bg-slate-100 p-3 text-xs text-slate-600">
         <Info size={16} className="mt-px shrink-0" />
         <span>
-          Schematic layout: each room is drawn at a typical size for its type and placed automatically, not at its real size or position. Measured sizes will
-          replace these once the scanner can measure rooms.
+          {measured ? 'Photo-based outlines share the same floor coordinates. Unmapped rooms are listed in Rooms. '
+            : 'Schematic layout uses typical sizes and positions until a room is mapped. '}
+          {measured > 0 && mode === '3d' && 'Default height is shown for rooms without a ceiling measurement. '}
           {mode === '2d' ? ' Tap a room for details.' : ' Drag to rotate, pinch to zoom.'}
         </span>
       </p>
