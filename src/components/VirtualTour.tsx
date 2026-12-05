@@ -3,14 +3,19 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Play, RotateCcw, Rot
 import * as THREE from 'three';
 import { cx } from '../lib/util';
 import { arrivalPoint, buildFloor3D, insideWithMargin, nearDoorway, type P2, type Room3D } from '../home/geometry3d';
-import type { ExtractedFrame, Floor, RecordingRef, Room, SurfaceAssignment, SurfaceId } from '../home/types';
-import { disposeScene, labelSprite, slab, wallMeshes, WALL_T } from '../tour/threeUtil';
+import type { ExtractedFrame, Floor, Room, SurfaceAssignment, SurfaceId } from '../home/types';
+import { WALL_NAME, WALL_SURFACE, wallSurfaces } from '../home/walls';
+import { disposeScene, labelSprite, slab, wallMeshes } from '../tour/threeUtil';
+import { texturesFor, wallImageMesh } from '../tour/wallImages';
 
 interface Props {
   floors: Floor[];
   rooms: Room[];
   frames: Map<string, ExtractedFrame>;
-  recordings: RecordingRef[];
+  /** Loads a room's original recording on demand (never preloaded). */
+  getRoomVideo: (roomId: string) => Promise<{ blob: Blob; startedAt: number } | undefined>;
+  /** User selected a wall (tap on the wall or its photo). */
+  onSelectWall?: (roomId: string, wall: 1 | 2 | 3 | 4) => void;
   floorId: string;
   roomId: string | null;
   eyeHeightM: number;
@@ -33,7 +38,9 @@ export function containFit(ar: number, W: number, H: number): { w: number; h: nu
  * labelled NOT CAPTURED.
  */
 export function VirtualTour(props: Props) {
-  const { floors, rooms, frames, recordings, eyeHeightM, onLocation, onExit } = props;
+  const { floors, rooms, frames, getRoomVideo, eyeHeightM, onLocation, onExit } = props;
+  const selectWall = useRef(props.onSelectWall);
+  selectWall.current = props.onSelectWall;
   const mount = useRef<HTMLDivElement>(null);
   const [floorId, setFloorId] = useState(props.floorId);
   const [roomId, setRoomId] = useState<string | null>(props.roomId);
@@ -105,8 +112,9 @@ export function VirtualTour(props: Props) {
       t.colorSpace = THREE.SRGBColorSpace;
       return t;
     };
-    const neutralWall = new THREE.MeshStandardMaterial({ color: 0xeef1f4 });
-    const uncapturedWall = new THREE.MeshStandardMaterial({ color: 0xd9dde2 });
+    const textures = texturesFor(frames, [...frames.keys()]);
+    const neutralWall = new THREE.MeshStandardMaterial({ color: 0xf1f3f5 });
+    const uncapturedWall = new THREE.MeshStandardMaterial({ color: 0xd4d8dd });
     const floorMat = new THREE.MeshStandardMaterial({ color: 0xc9b9a3, side: THREE.DoubleSide });
     const ceilMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
     const doorMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.25, side: THREE.DoubleSide });
@@ -135,32 +143,26 @@ export function VirtualTour(props: Props) {
       const s = r.room.surfaces ?? {};
       scene.add(slab(r, 0, floorMat));
       scene.add(slab(r, r.heightM, ceilMat, true));
-      const wallsWithPhoto = new Set<number>();
-      // Primary edge per logical wall (longest), used for photos.
-      const primary = new Map<number, number>();
-      r.edges.forEach((e, k) => {
-        if (!primary.has(e.wall) || r.edges[primary.get(e.wall)!].length < e.length) primary.set(e.wall, k);
-      });
-      r.edges.forEach((e, k) => {
-        const sid = `wall-${e.wall}` as SurfaceId;
-        const a = primary.get(e.wall) === k ? s[sid] : undefined;
-        const f = a ? frames.get(a.frameId) : undefined;
-        for (const m of wallMeshes(e, r.heightM, f ? neutralWall : uncapturedWall)) scene.add(m);
+      // Walls from the shared wall model: same geometry and photo placement as the 3D floor view.
+      const meta = new Map([...frames.values()].map((f) => [f.id, { width: f.width, height: f.height }]));
+      const surf = wallSurfaces(r, meta);
+      r.edges.forEach((e) => {
+        const ws = surf.find((w) => w.edge === e);
+        for (const m of wallMeshes(e, r.heightM, ws?.status === 'photo' ? neutralWall : uncapturedWall)) {
+          m.userData = { kind: 'wall', roomId: r.room.id, wall: e.wall };
+          pickables.push(m);
+          scene.add(m);
+        }
         const n = e.inward, tx = (e.b.x - e.a.x) / e.length, ty = (e.b.y - e.a.y) / e.length;
         const along = (u: number, off: number, y: number) => new THREE.Vector3(e.a.x + tx * u + n.x * off, y, e.a.y + ty * u + n.y * off);
         const face = Math.atan2(n.x, n.y);
-        if (f && a) {
-          wallsWithPhoto.add(e.wall);
-          const ar = f.width / f.height;
-          const box =
-            a.mode === 'texture' ? { W: e.length - 0.1, H: r.heightM - 0.1, y: r.heightM / 2 } : { W: Math.min(e.length * 0.8, 2.4), H: Math.min(r.heightM * 0.55, 1.4), y: Math.min(1.55, r.heightM - 0.9) };
-          const fit = containFit(ar, box.W, box.H);
-          const g = photoPlane(f, fit.w, fit.h, a.mode, `${r.room.name} · Wall ${e.wall}`);
-          g.position.copy(along(e.length / 2, WALL_T / 2 + (a.mode === 'texture' ? 0.006 : 0.08), box.y));
-          g.rotation.y = face;
-          scene.add(g);
-        } else if (primary.get(e.wall) === k) {
-          const lab = labelSprite([`Wall ${e.wall}`, 'NOT CAPTURED'], { bg: 'rgba(100,116,139,0.85)', scale: 0.3 });
+        const t = ws?.imageId ? textures.get(ws.imageId) : undefined;
+        const img = ws && t ? wallImageMesh(ws, t, { caption: `${ws.name} · video ${frames.get(ws.assignment!.frameId)?.timeSec.toFixed(1) ?? '?'} s · tap` }) : null;
+        if (img) {
+          img.traverse((o) => o.userData.kind === 'wall-photo' && pickables.push(o));
+          scene.add(img);
+        } else if (ws) {
+          const lab = labelSprite([ws.name, ws.status === 'covered' ? 'FILMED · NO PHOTO CHOSEN' : 'NOT CAPTURED'], { bg: 'rgba(100,116,139,0.85)', scale: 0.3 });
           lab.position.copy(along(e.length / 2, 0.3, Math.min(2, r.heightM - 0.3)));
           scene.add(lab);
         }
@@ -215,11 +217,11 @@ export function VirtualTour(props: Props) {
       });
       lab.position.set(r.centre.x, r.heightM - 0.25, r.centre.y);
       scene.add(lab);
-      void wallsWithPhoto;
     }
 
     // Expose what was built (photo planes from real frames) for diagnostics/e2e.
-    el.dataset.photos = String(pickables.filter((p) => p.userData.kind === 'photo').length);
+    el.dataset.photos = String(pickables.filter((p) => p.userData.kind === 'photo' || p.userData.kind === 'wall-photo').length);
+    el.dataset.wallPhotos = String(pickables.filter((p) => p.userData.kind === 'wall-photo').length);
     el.dataset.doors = String(pickables.filter((p) => p.userData.kind === 'door').length);
 
     // Initial / pending placement.
@@ -255,7 +257,9 @@ export function VirtualTour(props: Props) {
       const hit = ray.intersectObjects(pickables, false)[0];
       if (!hit) return;
       const u = hit.object.userData;
-      if (u.kind === 'photo') {
+      if (u.kind === 'wall' || u.kind === 'wall-photo') {
+        selectWall.current?.(u.roomId, u.wall);
+      } else if (u.kind === 'photo') {
         const f = frames.get(u.frameId);
         if (f) setPhoto({ frame: f, label: u.label });
       } else if (u.kind === 'door') {
@@ -325,6 +329,7 @@ export function VirtualTour(props: Props) {
       renderer.dispose();
       el.removeChild(el2);
       urls.forEach((u) => URL.revokeObjectURL(u));
+      textures.dispose();
     };
   }, [r3, frames, eyeHeightM]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -355,7 +360,6 @@ export function VirtualTour(props: Props) {
   );
 
   const room = rooms.find((r) => r.id === roomId) ?? null;
-  const roomRecs = recordings.filter((r) => r.roomId === roomId && r.blob).sort((a, b) => b.startedAt - a.startedAt);
   const photoWalls = room ? (['wall-1', 'wall-2', 'wall-3', 'wall-4'] as SurfaceId[]).filter((s) => room.surfaces?.[s] && frames.has(room.surfaces[s]!.frameId)).length : 0;
   const hold = (k: string) => ({
     onPointerDown: (e: React.PointerEvent) => {
@@ -407,6 +411,27 @@ export function VirtualTour(props: Props) {
         ))}
       </div>
 
+      {props.onSelectWall && room && (
+        <div className="flex items-center gap-1.5 overflow-x-auto bg-white px-3 pb-2">
+          <span className="shrink-0 text-[11px] text-slate-500">Walls:</span>
+          {([1, 2, 3, 4] as const).map((w) => {
+            const has = !!room.surfaces?.[WALL_SURFACE[w]] && frames.has(room.surfaces[WALL_SURFACE[w]]!.frameId);
+            return (
+              <button
+                key={w}
+                onClick={() => props.onSelectWall?.(room.id, w)}
+                className={cx('shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium ring-1', has ? 'bg-emerald-50 text-emerald-800 ring-emerald-300' : 'bg-white text-slate-500 ring-slate-200')}
+                data-testid="tour-wall"
+                data-wall={w}
+                data-has-photo={has ? '1' : '0'}
+              >
+                {WALL_NAME[w]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="relative min-h-[60dvh] flex-1 bg-slate-200">
         <div ref={mount} className="absolute inset-0" data-testid="tour-canvas" />
         <div className="pointer-events-none absolute top-3 left-3 rounded-xl bg-white/90 px-3 py-2 shadow-sm ring-1 ring-slate-200 backdrop-blur" data-testid="tour-hud">
@@ -443,15 +468,20 @@ export function VirtualTour(props: Props) {
         </div>
 
         <button
-          disabled={!roomRecs.length}
           onClick={() => {
-            const r = roomRecs[0];
-            if (r?.blob) setVideo({ url: URL.createObjectURL(r.blob), label: `${room?.name} · recorded ${new Date(r.startedAt).toLocaleString()}` });
+            if (!roomId) return;
+            void getRoomVideo(roomId).then((r) => {
+              if (r) setVideo({ url: URL.createObjectURL(r.blob), label: `${room?.name} · recorded ${new Date(r.startedAt).toLocaleString()}` });
+              else {
+                setHint('No recording is stored for this room.');
+                setTimeout(() => setHint(null), 2000);
+              }
+            });
           }}
           className="absolute right-3 bottom-3 flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-3 text-sm font-semibold text-white shadow disabled:bg-slate-400"
           data-testid="tour-video"
         >
-          <Play size={16} /> {roomRecs.length ? 'Original video' : 'No video'}
+          <Play size={16} /> Original video
         </button>
         {video && (
           <div className="absolute right-3 bottom-18 w-[62%] max-w-xs overflow-hidden rounded-2xl bg-slate-900 shadow-lg" data-testid="tour-video-panel">
@@ -475,7 +505,7 @@ export function VirtualTour(props: Props) {
         </button>
       </div>
       <p className="bg-white px-3 pb-3 text-[11px] leading-relaxed text-slate-500">
-        Drag to look around, hold the arrows (or W A S D, Q E) to move, walk or tap through green doorways, tap a photo to enlarge it. Room shapes come from
+        Drag to look around, hold the arrows (or W A S D, Q E) to move, walk or tap through green doorways, tap a wall or pick it above to see its photo and play the recording from that moment. Room shapes come from
         your measurements; pictures are stills from your own walkthrough video, not a 3D scan.
       </p>
       {photo && <PhotoViewer frame={photo.frame} label={photo.label} onClose={() => setPhoto(null)} />}

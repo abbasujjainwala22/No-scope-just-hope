@@ -6,7 +6,7 @@ import { captureLink } from '../lib/assessment';
 import { roomTypeLabel } from '../lib/constants';
 import { questionsFor } from '../lib/rules';
 import { roomStatus } from '../lib/status';
-import { getVideo } from '../lib/storage/videos';
+import { ensureRecording } from '../lib/storage/recordings';
 import { useStore } from '../store';
 import type { Home, Room } from '../types';
 import { StatusBadge } from './status';
@@ -19,19 +19,21 @@ export function RoomSheet({ home, room, onClose }: { home: Home; room: Room | nu
   useEffect(() => {
     if (!room?.capture?.hasVideo) return;
     let url: string | null = null;
-    getVideo(room.id)
-      .then((blob) => {
-        if (blob) {
-          url = URL.createObjectURL(blob);
+    let alive = true;
+    ensureRecording(home.id, room)
+      .then((rec) => {
+        if (rec?.blob && alive) {
+          url = URL.createObjectURL(rec.blob);
           setVideoUrl(url);
         }
       })
       .catch(() => {});
     return () => {
+      alive = false;
       if (url) URL.revokeObjectURL(url);
       setVideoUrl(null);
     };
-  }, [room?.id, room?.capture?.hasVideo]);
+  }, [room?.id, room?.capture?.recordingId, room?.capture?.recordedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!room) return null;
   const { status, gaps } = roomStatus(room);

@@ -1,8 +1,8 @@
 import { X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { putVideo } from '../../lib/storage/videos';
-import { now } from '../../lib/util';
+import { probeVideoSize, saveRecording } from '../../lib/storage/recordings';
+import { now, uid } from '../../lib/util';
 import { useHome, useStore } from '../../store';
 import type { CaptureSource, CaptureStep } from '../../types';
 import { DoneStep } from './DoneStep';
@@ -52,22 +52,44 @@ export function Capture() {
   const keepCapture = async (d: Draft) => {
     setSaveError(null);
     let hasVideo = false;
+    const recordedAt = now();
+    // One recording record per capture: home, floor, room and scan session are kept with the Blob.
+    const recordingId = uid();
+    const sessionId = uid();
     if (d.blob) {
       try {
-        await putVideo(room.id, d.blob);
+        const size = await probeVideoSize(d.blob);
+        await saveRecording({
+          id: recordingId,
+          homeId: home.id,
+          floorId: room.floorId,
+          roomId: room.id,
+          sessionId,
+          source: d.source === 'upload' ? 'upload' : 'camera',
+          checkpointTimes: d.checkpointTimes,
+          startedAt: Date.parse(recordedAt),
+          durationMs: d.durationSec * 1000,
+          mimeType: d.blob.type,
+          sizeBytes: d.blob.size,
+          blob: d.blob,
+          width: size.width,
+          height: size.height,
+        });
         hasVideo = true;
-      } catch {
-        setSaveError("Couldn't store the video on this device; the room data is still saved.");
+      } catch (e) {
+        setSaveError(`Couldn't store the video on this device; the room data is still saved. ${(e as Error).message ?? ''}`);
       }
     }
     updateRoom(home.id, room.id, {
       capture: {
         source: d.source,
-        recordedAt: now(),
+        recordedAt,
         durationSec: d.durationSec,
         checkpoints: d.checkpoints,
         hasVideo,
         checkpointTimes: d.checkpointTimes,
+        recordingId: hasVideo ? recordingId : undefined,
+        sessionId,
       },
     });
     setDraft(null);

@@ -16,6 +16,7 @@
     "e2e:calib": "node tests/e2e/run-calibration-e2e.mjs",
     "e2e:plan": "node tests/e2e/run-floorplan-e2e.mjs",
     "e2e:tour": "node tests/e2e/run-tour-e2e.mjs",
+    "e2e:video": "node tests/e2e/run-video-e2e.mjs",
     "bench:detector": "node tests/e2e/run-detector-bench.mjs"
   },
   "dependencies": {

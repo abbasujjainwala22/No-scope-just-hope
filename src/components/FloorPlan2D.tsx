@@ -1,5 +1,6 @@
 import { bounds, layoutRooms, roomPolygon } from '../home/geometry';
 import { buildFloor3D } from '../home/geometry3d';
+import { alongEdge, wallSurfaces } from '../home/walls';
 import { toGeoRooms } from '../lib/geometry';
 import { roomStatus } from '../lib/status';
 import { STATUS_STYLE } from '../lib/statusStyle';
@@ -8,6 +9,12 @@ import type { Home, Room, Units } from '../types';
 
 const PAD = 0.6;
 const WALL = 0.1;
+
+export const EVIDENCE = {
+  photo: { fill: '#059669', stroke: '#047857', label: 'photo from the walkthrough video' },
+  covered: { fill: '#d97706', stroke: '#b45309', label: 'filmed, no photo chosen yet' },
+  missing: { fill: '#ffffff', stroke: '#dc2626', label: 'not captured' },
+} as const;
 
 /**
  * To-scale floor plan (metres) from the rooms' user-confirmed dimensions and
@@ -19,15 +26,20 @@ export function FloorPlan2D({
   rooms,
   units,
   onRoomClick,
+  onWallClick,
   selectedId,
   compact,
+  showEvidence = true,
 }: {
   home: Home;
   rooms: Room[];
   units: Units;
   onRoomClick?: (room: Room) => void;
+  /** Tap on a wall's evidence marker. */
+  onWallClick?: (room: Room, wall: 1 | 2 | 3 | 4) => void;
   selectedId?: string | null;
   compact?: boolean;
+  showEvidence?: boolean;
 }) {
   if (rooms.length === 0) {
     return (
@@ -132,6 +144,42 @@ export function FloorPlan2D({
           }),
         ),
       )}
+      {/* Per-wall evidence markers (shared wall model): green = photo from the video, amber = filmed but no photo chosen, red = not captured. */}
+      {showEvidence &&
+        r3.flatMap((r) =>
+          wallSurfaces(r).map((ws) => {
+            const p = alongEdge(ws.edge, ws.lengthM / 2, 0.32);
+            const s = EVIDENCE[ws.status];
+            const room = rooms.find((x) => x.id === ws.roomId)!;
+            return (
+              <g
+                key={ws.wallId}
+                transform={`translate(${p.x} ${p.y})`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onWallClick?.(room, ws.wall);
+                }}
+                className={onWallClick ? 'cursor-pointer' : undefined}
+                role={onWallClick ? 'button' : undefined}
+                aria-label={`${room.name} ${ws.name}: ${s.label}`}
+                data-testid="wall-evidence"
+                data-status={ws.status}
+                data-wall={ws.wall}
+                data-room={room.name}
+              >
+                <circle r={0.2} fill={s.fill} stroke={s.stroke} strokeWidth={0.035} />
+                {ws.status === 'missing' ? (
+                  <path d="M -0.08 -0.08 L 0.08 0.08 M 0.08 -0.08 L -0.08 0.08" stroke={s.stroke} strokeWidth={0.04} strokeLinecap="round" />
+                ) : (
+                  <g fill="none" stroke="#ffffff" strokeWidth={0.03} strokeLinejoin="round">
+                    <rect x={-0.1} y={-0.065} width={0.2} height={0.14} rx={0.025} />
+                    <circle r={0.04} cy={0.005} />
+                  </g>
+                )}
+              </g>
+            );
+          }),
+        )}
       <g transform={`translate(0 ${maxY + 0.35})`}>
         <rect x={0} y={0} width={1} height={0.06} fill="#0f172a" />
         <text x={1.1} y={0.06} fontSize={base * 0.6} fill="#64748b">

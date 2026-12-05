@@ -36,6 +36,10 @@ export interface Capture {
   hasVideo: boolean;
   /** Seconds into the recording when each checkpoint was tapped (used to suggest tour photos). */
   checkpointTimes?: Record<string, number>;
+  /** ID of the saved recording (IndexedDB "homescore" recordings store) this capture refers to. */
+  recordingId?: string;
+  /** ID of the capture-flow run (scan session) that produced it. */
+  sessionId?: string;
 }
 
 export type RoomShape = 'rectangle' | 'l-shape';

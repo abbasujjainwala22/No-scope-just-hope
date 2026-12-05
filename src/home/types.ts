@@ -62,6 +62,8 @@ export interface Doorway {
   widthMm: number;
   heightMm: number;
   toRoomId: string | null;
+  /** Set when the doorway was marked on a wall frame. */
+  source?: OpeningSource;
 }
 
 export interface WindowSpec {
@@ -71,10 +73,29 @@ export interface WindowSpec {
   widthMm: number;
   heightMm: number;
   sillMm: number;
+  source?: OpeningSource;
 }
 
 export type SurfaceId = 'wall-1' | 'wall-2' | 'wall-3' | 'wall-4' | 'entrance' | 'floor' | 'ceiling';
 export const SURFACES: SurfaceId[] = ['wall-1', 'wall-2', 'wall-3', 'wall-4', 'entrance', 'floor', 'ceiling'];
+
+/** Point in normalised frame coordinates (0..1, origin top-left of the video frame). */
+export interface NPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Part of the wall (fractions of its length and height) that the user says is
+ * visible in the frame. u runs from the wall's start corner, v from the floor.
+ * Default = whole wall.
+ */
+export interface WallExtent {
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+}
 
 /**
  * A user-chosen photo for a surface. 'texture' maps the photo flat onto the
@@ -87,6 +108,21 @@ export interface SurfaceAssignment {
   assignedAt: number;
   /** How the assignment was made: user picked, or user accepted a checkpoint-time suggestion. */
   via: 'manual' | 'checkpoint-suggestion';
+  /** User-marked corners of the visible wall area in the frame: [bottom-left, bottom-right, top-right, top-left]. */
+  corners?: [NPoint, NPoint, NPoint, NPoint];
+  /** Which part of the wall those corners cover. */
+  extent?: WallExtent;
+  /** Rectified (perspective-corrected) image of `extent`, produced by OpenCV warpPerspective. */
+  rectifiedId?: string;
+}
+
+/** Where an opening annotation came from: a rectangle the user drew on a wall frame. */
+export interface OpeningSource {
+  frameId: string;
+  recordingId: string;
+  timeSec: number;
+  /** Normalised rectangle on the frame (x0,y0 top-left; x1,y1 bottom-right). */
+  rect: { x0: number; y0: number; x1: number; y1: number };
 }
 
 /** A still extracted locally from a room recording. */
@@ -107,6 +143,9 @@ export interface ExtractedFrame {
   /** User kept this frame as a candidate. */
   selected: boolean;
   createdAt: number;
+  /** 'frame' = still from the video; 'rectified' = perspective-corrected wall image derived from `sourceFrameId`. */
+  kind?: 'frame' | 'rectified';
+  sourceFrameId?: string;
 }
 
 export interface TourConfig {
@@ -140,6 +179,11 @@ export interface RecordingRef {
   homeId: string;
   floorId: string;
   roomId: string;
+  /** Capture-flow run that produced this recording. */
+  sessionId?: string;
+  source?: 'camera' | 'upload';
+  /** Seconds into this recording when each checkpoint was tapped. */
+  checkpointTimes?: Record<string, number>;
   startedAt: number;
   durationMs: number;
   mimeType: string;

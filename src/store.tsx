@@ -3,6 +3,7 @@ import { defaultFloorName } from './lib/constants';
 import { createDemoHome } from './lib/demo';
 import { localRepository as repository } from './lib/storage/local';
 import { deleteRoomFrames } from './lib/storage/frames';
+import { deleteRoomRecordings } from './lib/storage/recordings';
 import { deleteVideo } from './lib/storage/videos';
 import { now, uid } from './lib/util';
 import type { Floor, Home, HomeType, Room, RoomType } from './types';
@@ -107,6 +108,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const home = homesRef.current.find((h) => h.id === id);
         home?.rooms.forEach((r) => {
           deleteVideo(r.id).catch(() => {});
+          deleteRoomRecordings(r.id).catch(() => {});
           deleteRoomFrames(r.id).catch(() => {});
         });
         commit(homesRef.current.filter((h) => h.id !== id));
@@ -141,6 +143,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       deleteRoom(homeId, roomId) {
         deleteVideo(roomId).catch(() => {});
+        deleteRoomRecordings(roomId).catch(() => {});
         deleteRoomFrames(roomId).catch(() => {});
         // Remove the room and any doorway links pointing at it.
         updateHome(homeId, (h) => ({

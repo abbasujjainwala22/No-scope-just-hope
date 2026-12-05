@@ -76,5 +76,5 @@ export function wallLength(r: Room, wall: 1 | 2 | 3 | 4): number {
   return wall === 1 || wall === 3 ? L : W;
 }
 
-/** Recording identity for frames: a room has one walkthrough at a time, re-recording invalidates old frames. */
-export const recordingKey = (r: Room) => (r.capture?.hasVideo ? `${r.id}@${r.capture.recordedAt}` : null);
+/** ID of the recording a room's current capture refers to (legacy rooms: `roomId@recordedAt`). */
+export const recordingKey = (r: Room) => (r.capture?.hasVideo ? (r.capture.recordingId ?? `${r.id}@${r.capture.recordedAt}`) : null);

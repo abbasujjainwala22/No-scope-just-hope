@@ -85,6 +85,17 @@ export class HomeStore {
     await done(tx);
   }
 
+  async getFrame(id: string): Promise<ExtractedFrame | undefined> {
+    return req(this.db.transaction(STORES.frames).objectStore(STORES.frames).get(id));
+  }
+
+  /** Only the requested frames (so views never load every photo at once). */
+  async getFrames(ids: string[]): Promise<ExtractedFrame[]> {
+    const store = this.db.transaction(STORES.frames).objectStore(STORES.frames);
+    const out = await Promise.all(ids.map((id) => req<ExtractedFrame | undefined>(store.get(id))));
+    return out.filter((f): f is ExtractedFrame => !!f);
+  }
+
   async listFrames(roomId: string): Promise<ExtractedFrame[]> {
     return (await this.byIndex<ExtractedFrame>(STORES.frames, 'roomId', roomId)).sort((a, b) => a.recordingId.localeCompare(b.recordingId) || a.timeSec - b.timeSec);
   }

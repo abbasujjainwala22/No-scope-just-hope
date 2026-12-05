@@ -7,6 +7,7 @@ import { HomeHub } from './pages/HomeHub';
 import { HomesList } from './pages/HomesList';
 import { RoomLayout } from './pages/RoomLayout';
 import { RoomPhotos } from './pages/RoomPhotos';
+import { WallEditor } from './pages/WallEditor';
 import { StoreProvider } from './store';
 
 // The AprilTag scanner loads its WASM detector on mount, so only load it when opened.
@@ -37,6 +38,7 @@ export default function App() {
           <Route path="/home/:homeId/room/:roomId/capture" element={<Capture />} />
           <Route path="/home/:homeId/room/:roomId/layout" element={<RoomLayout />} />
           <Route path="/home/:homeId/room/:roomId/photos" element={<RoomPhotos />} />
+          <Route path="/home/:homeId/room/:roomId/wall/:surface" element={<WallEditor />} />
           <Route
             path="/home/:homeId/tour"
             element={

@@ -2,10 +2,11 @@ import { ChevronLeft, Images } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { VirtualTour } from '../components/VirtualTour';
-import type { ExtractedFrame, RecordingRef } from '../home/types';
-import { recordingKey, toGeoFloors, toGeoRooms } from '../lib/geometry';
-import { listHomeFrames } from '../lib/storage/frames';
-import { getVideo } from '../lib/storage/videos';
+import { WallEvidenceSheet } from '../components/WallEvidence';
+import type { ExtractedFrame } from '../home/types';
+import { toGeoFloors, toGeoRooms } from '../lib/geometry';
+import { getFrames, referencedImageIds } from '../lib/storage/frames';
+import { ensureRecording } from '../lib/storage/recordings';
 import { useHome, useStore } from '../store';
 
 /** Full-screen first-person tour built from measured rooms + photos from the user's own walkthrough videos. */
@@ -16,34 +17,26 @@ export function Tour() {
   const { loading, updateHome } = useStore();
   const navigate = useNavigate();
   const [frames, setFrames] = useState<Map<string, ExtractedFrame> | null>(null);
-  const [recordings, setRecordings] = useState<RecordingRef[]>([]);
+  const [wallSel, setWallSel] = useState<{ roomId: string; wall: 1 | 2 | 3 | 4 } | null>(null);
 
   const roomsKey = home?.rooms;
   const geoRooms = useMemo(() => (home ? toGeoRooms(home) : []), [roomsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const geoFloors = useMemo(() => (home ? toGeoFloors(home) : []), [home?.floors]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Only the images actually assigned to a surface are loaded (not every extracted frame).
+  const imageKey = home ? referencedImageIds(home.rooms).sort().join('|') : '';
 
   useEffect(() => {
     if (!home) return;
     let alive = true;
-    void (async () => {
-      const fs = await listHomeFrames(home.id).catch(() => [] as ExtractedFrame[]);
-      const recs: RecordingRef[] = [];
-      for (const r of home.rooms) {
-        const key = recordingKey(r);
-        if (!key) continue;
-        const blob = await getVideo(r.id).catch(() => undefined);
-        if (blob)
-          recs.push({ id: key, homeId: home.id, floorId: r.floorId, roomId: r.id, startedAt: Date.parse(r.capture!.recordedAt), durationMs: r.capture!.durationSec * 1000, mimeType: blob.type, sizeBytes: blob.size, blob, width: 0, height: 0 });
-      }
-      if (alive) {
-        setFrames(new Map(fs.map((f) => [f.id, f])));
-        setRecordings(recs);
-      }
-    })();
+    void getFrames(imageKey ? imageKey.split('|') : [])
+      .catch(() => [] as ExtractedFrame[])
+      .then((fs) => {
+        if (alive) setFrames(new Map(fs.map((f) => [f.id, f])));
+      });
     return () => {
       alive = false;
     };
-  }, [home?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [home?.id, imageKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) return null;
   if (!home) return <Navigate to="/" replace />;
@@ -77,7 +70,12 @@ export function Tour() {
           floors={geoFloors}
           rooms={geoRooms}
           frames={frames}
-          recordings={recordings}
+          getRoomVideo={async (rid) => {
+            const room = home.rooms.find((r) => r.id === rid);
+            const rec = room ? await ensureRecording(home.id, room).catch(() => undefined) : undefined;
+            return rec?.blob ? { blob: rec.blob, startedAt: rec.startedAt } : undefined;
+          }}
+          onSelectWall={(roomId, wall) => setWallSel({ roomId, wall })}
           floorId={floorId}
           roomId={wantRoom?.id ?? null}
           eyeHeightM={(home.tour?.eyeHeightMm ?? 1600) / 1000}
@@ -88,6 +86,7 @@ export function Tour() {
           onExit={(to) => navigate(`/home/${home.id}/plan?floor=${params.get('floor') ?? floorId}&view=${to === 'plan' ? '2d' : '3d'}`)}
         />
       )}
+      <WallEvidenceSheet home={home} room={home.rooms.find((r) => r.id === wallSel?.roomId) ?? null} wall={wallSel?.wall ?? null} onClose={() => setWallSel(null)} />
     </div>
   );
 }

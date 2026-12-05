@@ -6,17 +6,17 @@ import { SURFACES, type ExtractedFrame, type SurfaceAssignment, type SurfaceId }
 import { captureLink } from '../lib/assessment';
 import { recordingKey } from '../lib/geometry';
 import { deleteFrames, listRoomFrames, putFrames } from '../lib/storage/frames';
-import { getVideo } from '../lib/storage/videos';
+import { ensureRecording } from '../lib/storage/recordings';
 import { cx, uid } from '../lib/util';
 import { extractFrames } from '../tour/frameExtract';
 import { useHome, useStore } from '../store';
 import type { Room } from '../types';
 
 export const SURFACE_LABEL: Record<SurfaceId, string> = {
-  'wall-1': 'Wall 1',
-  'wall-2': 'Wall 2',
-  'wall-3': 'Wall 3',
-  'wall-4': 'Wall 4',
+  'wall-1': 'Front wall (1)',
+  'wall-2': 'Right wall (2)',
+  'wall-3': 'Back wall (3)',
+  'wall-4': 'Left wall (4)',
   entrance: 'Entrance',
   floor: 'Floor',
   ceiling: 'Ceiling',
@@ -65,8 +65,10 @@ export function RoomPhotos() {
   const abort = useRef<AbortController | null>(null);
   const urls = useUrls(frames);
 
+  // Video stills only; rectified wall images are derived data shown in the wall editor.
+  const loadFrames = (id: string) => listRoomFrames(id).then((fs) => fs.filter((f) => f.kind !== 'rectified'));
   useEffect(() => {
-    if (room) void listRoomFrames(room.id).then(setFrames);
+    if (room) void loadFrames(room.id).then(setFrames);
   }, [room?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     void navigator.storage?.estimate?.().then((e) => e.quota && setStorage(`${((e.usage ?? 0) / 1e6).toFixed(0)} MB of ~${(e.quota / 1e6).toFixed(0)} MB used on this device`));
@@ -84,8 +86,9 @@ export function RoomPhotos() {
 
   const run = async () => {
     setMsg(null);
-    const blob = await getVideo(room.id).catch(() => undefined);
-    if (!blob || !key) return setMsg('No walkthrough video is stored on this device for this room.');
+    const rec = await ensureRecording(home.id, room).catch(() => undefined);
+    const blob = rec?.blob;
+    if (!blob || !key || rec.id !== key) return setMsg('No walkthrough video is stored on this device for this room.');
     abort.current = new AbortController();
     setProgress({ done: 0, total: 1 });
     try {
@@ -97,7 +100,7 @@ export function RoomPhotos() {
         .filter((f) => !have.has(f.timeSec.toFixed(1)))
         .map((f) => ({ id: uid(), homeId: home.id, floorId: room.floorId, roomId: room.id, recordingId: key, timeSec: f.timeSec, width: f.width, height: f.height, blob: f.blob, sizeBytes: f.blob.size, sharpness: f.sharpness, selected: false, createdAt: t }));
       await putFrames(fresh);
-      setFrames(await listRoomFrames(room.id));
+      setFrames(await loadFrames(room.id));
       setMsg(`Extracted ${fresh.length} frames from ${res.durationSec.toFixed(1)} s of video · ${res.duplicatesDropped} near-duplicates skipped · ${(fresh.reduce((s, f) => s + f.sizeBytes, 0) / 1024).toFixed(0)} KB`);
     } catch (e) {
       const err = e as Error;
@@ -115,7 +118,10 @@ export function RoomPhotos() {
   };
   const assign = (sid: SurfaceId, frameId: string | null, via: SurfaceAssignment['via'] = 'manual') => {
     const surfaces = { ...(room.surfaces ?? {}) };
-    if (frameId) surfaces[sid] = { frameId, mode: surfaces[sid]?.mode ?? 'panel', assignedAt: Date.now(), via };
+    const prev = surfaces[sid];
+    // A different frame invalidates corner marks and the corrected image made from the old one.
+    if (prev?.rectifiedId && prev.frameId !== frameId) void deleteFrames([prev.rectifiedId]).catch(() => {});
+    if (frameId) surfaces[sid] = prev?.frameId === frameId ? prev : { frameId, mode: 'panel', assignedAt: Date.now(), via };
     else delete surfaces[sid];
     updateRoom(home.id, room.id, { surfaces });
     const f = frameId && byId.get(frameId);
@@ -130,7 +136,7 @@ export function RoomPhotos() {
     const ids = frames.filter((f) => !f.selected && !assigned.has(f.id)).map((f) => f.id);
     if (!ids.length || !confirm(`Delete ${ids.length} frames you didn't keep?`)) return;
     await deleteFrames(ids);
-    setFrames(await listRoomFrames(room.id));
+    setFrames(await loadFrames(room.id));
   };
   const pickList = frames.filter((f) => f.selected).length ? frames.filter((f) => f.selected) : frames;
 
@@ -243,8 +249,20 @@ export function RoomPhotos() {
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium">{SURFACE_LABEL[sid]}</div>
                       <div className="text-xs text-slate-500">
-                        {f ? `Frame at ${f.timeSec.toFixed(1)} s${a!.via === 'checkpoint-suggestion' ? ' · from your checkpoint tap' : ''}` : 'Not captured'}
+                        {f
+                          ? `Frame at ${f.timeSec.toFixed(1)} s${a!.via === 'checkpoint-suggestion' ? ' · from your checkpoint tap' : ''}${a!.rectifiedId ? ' · straightened' : a!.corners ? ' · corners marked' : ''}`
+                          : 'Not captured'}
                       </div>
+                      {f && sid.startsWith('wall-') && (
+                        <LinkButton
+                          to={`/home/${home.id}/room/${room.id}/wall/${sid}`}
+                          variant="ghost"
+                          className="mt-1 -ml-2 px-2 py-1 text-xs text-blue-600"
+                          data-testid="fs-corners"
+                        >
+                          {a!.corners ? 'Edit corners & openings' : 'Mark wall corners & openings'}
+                        </LinkButton>
+                      )}
                       {!f && s && byId.get(s.frameId) && (
                         <button onClick={() => assign(sid, s.frameId, 'checkpoint-suggestion')} className="mt-1 text-xs font-medium text-blue-600" data-testid="fs-suggest">
                           Use frame at {byId.get(s.frameId)!.timeSec.toFixed(1)} s (you tapped {SURFACE_LABEL[sid]} at {s.atSec.toFixed(1)} s)
@@ -257,7 +275,7 @@ export function RoomPhotos() {
                       </button>
                     )}
                   </div>
-                  {f && (
+                  {f && !a!.rectifiedId && (
                     <div className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1" data-testid="fs-mode">
                       {(['panel', 'texture'] as const).map((m) => (
                         <button
