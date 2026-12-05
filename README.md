@@ -1,4 +1,34 @@
-# HomeScore scanner (prototype)
+# HomeScore (prototype)
+
+## App UI
+
+The app opens on the HomeScore flow; the AprilTag scanner below is at `#/scanner`
+("Marker scanner (beta)" on the homes screen).
+
+```
+Homes → Create home (floors) → Home hub: floor tabs + Rooms | Plan | Report
+                                  └─ Add room → Walkthrough (record, tap Wall 1–4 / Floor / Ceiling, review)
+                                                → Safety check (Yes / No / Not sure) → Done
+```
+
+- **Rooms:** coverage per floor, a "Scan next room" button, and Complete / Partial / Not scanned states.
+- **Plan:** schematic 2D (SVG) and 3D (Three.js, lazy-loaded) plans per floor. Rooms are drawn at a
+  typical size for their type until they can be measured; `Room.dimensions` is the slot the scanner
+  fills once metric measurement exists, and nothing asks the user to type sizes in.
+- **Report:** rule-based risks (why, fix, code reference) kept separate from missing information
+  ("Not sure" answers, unscanned rooms), with a score that states its confidence.
+- **Demo:** "Try a demo home" loads a two-floor sample.
+
+Homes are kept in localStorage and walkthrough videos in IndexedDB (`homescore-media`). No backend.
+
+| Folder | Responsibility |
+| --- | --- |
+| `src/pages/` | Screens: homes, create home, add room, hub tabs, capture wizard |
+| `src/components/` | UI primitives, status badges, 2D/3D floor plans, room sheet |
+| `src/lib/` | Safety rules, room status, assessment, plan layout, local storage, demo data |
+| `src/scanner/` | The scanner screen (previously `src/App.tsx`), styles scoped to `.scanner` |
+
+# HomeScore scanner
 
 Mobile-first web app: rear camera → genuine AprilTag 3 (WASM, tag36h11) detection in a
 Web Worker at ~2.5 fps with drop-on-busy, plus DeviceMotion/DeviceOrientation capture.
