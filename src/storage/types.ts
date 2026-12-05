@@ -1,6 +1,6 @@
 import type { TagDetection } from '../detection/types';
 import type { SensorSample } from '../motion/motion';
-import type { CameraCalibration, RoomGeometry } from '../geometry/types';
+import type { CameraCalibration, MarkerPose, RoomGeometry } from '../geometry/types';
 
 export interface ScanSession {
   id: string;
@@ -9,11 +9,15 @@ export interface ScanSession {
   endedAt: number | null;
   status: 'active' | 'completed' | 'aborted';
   userAgent: string;
-  camera: { width: number; height: number; facingMode: string | null; label: string } | null;
+  camera: { width: number; height: number; facingMode: string | null; label: string; deviceId?: string | null } | null;
   sensors: { motion: string; orientation: string };
-  counts: { detectionEvents: number; tagObservations: number; motionSamples: number };
-  /** Reserved for future work; always null today. */
+  counts: { detectionEvents: number; tagObservations: number; motionSamples: number; poseEstimates?: number };
+  /** Calibration active when the session started (Sprint 2), else null. */
   calibrationId: string | null;
+  /** Physical tag edge used for pose, mm (Sprint 2). */
+  tagSizeMm?: number | null;
+  /** Frame size passed to the detector / PnP (Sprint 2). */
+  processing?: { width: number; height: number; maxSide: number } | null;
   geometry: RoomGeometry | null;
 }
 
@@ -31,4 +35,19 @@ export interface DetectionEventRecord {
 
 export type MotionSampleRecord = SensorSample & { id?: number; sessionId: string };
 
+/** Includes samples, measured distances, tag size, K, distortion, camera identity and processing resolution. */
 export type CalibrationRecord = CameraCalibration;
+
+/** Tag pose relative to the camera, plus reprojection error and calibration provenance. */
+export type PoseRecord = MarkerPose & { id?: number; sessionId: string; source: 'camera' | 'still-image' };
+
+export interface SettingRecord {
+  key: string;
+  value: unknown;
+  updatedAt: number;
+}
+
+export const SETTING_KEYS = {
+  activeCalibrationId: 'activeCalibrationId',
+  tagSizeMm: 'tagSizeMm',
+} as const;

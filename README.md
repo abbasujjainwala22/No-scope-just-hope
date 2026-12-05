@@ -61,10 +61,18 @@ Serve `.wasm` as `application/wasm`.
 | `src/storage/db.ts` | IndexedDB: sessions, detection events, motion samples, calibrations |
 | `src/geometry/types.ts` | Interfaces only: calibration, marker pose, room reconstruction |
 | `public/apriltag/` | Unmodified upstream AprilTag WASM build (see `VENDOR.md`) |
+| `src/calibration/quickCalibration.ts` | QUICK APPROXIMATE calibration: sample checks, fx/fy, intrinsics scaling |
+| `src/pose/opencv.ts` | Lazy local OpenCV.js (5.0.0, @techstark/opencv-js) loader + capability checks |
+| `src/pose/poseEstimator.ts` | solvePnP (IPPE_SQUARE), planar-flip candidate, reprojection, rejection |
+| `src/pose/poseMath.ts` | Corner→object point order, rotations, inverse pose, projection |
 
-## Limits
+## Pose (Sprint 2)
 
-Output is 2D: tag ID, pixel corners, decision margin and hamming. There is no 3D pose and
-no metric measurement. Pose needs camera calibration, the printed tag size, and a pose
-solver that the vendored WASM build does not export. Motion values are raw sensor
-readings, not a position.
+Tag pose relative to the camera comes from OpenCV `solvePnP(SOLVEPNP_IPPE_SQUARE)` on the
+detector's corners in the processing frame (longest side 1280 px). The intrinsics come
+from a **quick approximate calibration**: focal length from a tape-measured distance,
+principal point assumed at the image centre, zero distortion assumed. This is not a
+laboratory calibration and accuracy is not verified. Motion values are raw sensor
+readings, not a position. Room reconstruction is Sprint 3.
+
+`npm run e2e:pose` runs calibration and pose in real Chrome with a synthetic fake camera (fx = 1000 px).

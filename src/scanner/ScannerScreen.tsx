@@ -11,10 +11,22 @@ import {
   type SensorPermission,
   type SensorSample,
 } from '../motion/motion';
+import { buildCalibration } from '../calibration/quickCalibration';
+import type { CalibrationSample, CameraCalibration, CameraIdentity } from '../geometry/types';
+import { PoseService, type FramePoses, type PoseEngineState } from '../pose/poseService';
 import { newSessionId, ScanStore } from '../storage/db';
-import type { MotionSampleRecord, ScanSession } from '../storage/types';
+import { SETTING_KEYS, type MotionSampleRecord, type PoseRecord, type ScanSession } from '../storage/types';
+import { CalibrationPanel } from '../ui/CalibrationPanel';
 import { clearOverlay, drawDetections } from '../ui/overlay';
+import { PosePanel } from '../ui/PosePanel';
 import './scanner.css';
+
+/** Longest side of the frame handed to the detector (and to solvePnP). */
+const PROCESSING_MAX_SIDE = 1280;
+const DEFAULT_TAG_SIZE_MM = 100;
+
+const toIdentity = (c: CameraInfo | null): CameraIdentity | null =>
+  c && { deviceId: c.deviceId, label: c.label, facingMode: c.facingMode, trackWidth: c.width, trackHeight: c.height };
 
 type Phase = 'idle' | 'starting' | 'scanning' | 'stopping';
 
@@ -28,7 +40,7 @@ function newSession(camera: CameraInfo | null, sensors: ScanSession['sensors']):
     endedAt: null,
     status: 'active',
     userAgent: navigator.userAgent,
-    camera: camera && { width: camera.width, height: camera.height, facingMode: camera.facingMode, label: camera.label },
+    camera: camera && { width: camera.width, height: camera.height, facingMode: camera.facingMode, label: camera.label, deviceId: camera.deviceId },
     sensors,
     counts: { detectionEvents: 0, tagObservations: 0, motionSamples: 0 },
     calibrationId: null,
@@ -64,6 +76,80 @@ export default function App() {
   const [session, setSession] = useState<ScanSession | null>(null);
   const [storeError, setStoreError] = useState<string | null>(null);
   const [savedSessions, setSavedSessions] = useState<number | null>(null);
+  const [resultAt, setResultAt] = useState<number | null>(null);
+  const [calibration, setCalibration] = useState<CameraCalibration | null>(null);
+  const [tagSizeMm, setTagSizeMm] = useState<number>(DEFAULT_TAG_SIZE_MM);
+  const [framePoses, setFramePoses] = useState<FramePoses | null>(null);
+  const [poseEngine, setPoseEngine] = useState<PoseEngineState>('not-loaded');
+  const [poseError, setPoseError] = useState<string | null>(null);
+
+  // Refs read inside the frame callback (which is created once per scan).
+  const poseRef = useRef(new PoseService());
+  const calibrationRef = useRef<CameraCalibration | null>(null);
+  const tagSizeRef = useRef<number>(DEFAULT_TAG_SIZE_MM);
+  const cameraIdRef = useRef<CameraIdentity | null>(null);
+  calibrationRef.current = calibration;
+  tagSizeRef.current = tagSizeMm;
+
+  const ensureOpenCv = useCallback(() => {
+    const ps = poseRef.current;
+    if (ps.ready) return;
+    setPoseEngine('loading');
+    ps.load()
+      .then(() => setPoseEngine('ready'))
+      .catch((e: Error) => {
+        setPoseEngine('error');
+        setPoseError(e.message);
+      });
+  }, []);
+
+  // Restore calibration + tag size from IndexedDB once storage is open.
+  const restoreSettings = useCallback(
+    async (s: ScanStore) => {
+      const size = await s.getSetting<number>(SETTING_KEYS.tagSizeMm);
+      if (typeof size === 'number' && size > 0) setTagSizeMm(size);
+      const id = await s.getSetting<string>(SETTING_KEYS.activeCalibrationId);
+      const cal = id ? await s.getCalibration(id) : undefined;
+      if (cal) {
+        setCalibration(cal);
+        ensureOpenCv();
+      }
+    },
+    [ensureOpenCv],
+  );
+
+  const onTagSizeChange = useCallback((mm: number) => {
+    setTagSizeMm(mm);
+    if (Number.isFinite(mm) && mm > 0) void storeRef.current?.putSetting(SETTING_KEYS.tagSizeMm, mm);
+  }, []);
+
+  const saveCalibration = useCallback(
+    async (samples: CalibrationSample[]) => {
+      const cam = cameraIdRef.current;
+      if (!cam) throw new Error('Camera not running.');
+      const cal = buildCalibration(newSessionId(), samples, cam, Date.now());
+      const store = storeRef.current;
+      if (!store) throw new Error('Local storage unavailable; calibration not saved.');
+      await store.putCalibration(cal);
+      await store.putSetting(SETTING_KEYS.activeCalibrationId, cal.id);
+      poseRef.current.resetHistory();
+      setCalibration(cal);
+      if (sessionRef.current) sessionRef.current.calibrationId = cal.id;
+      ensureOpenCv();
+    },
+    [ensureOpenCv],
+  );
+
+  const deleteCalibration = useCallback(async () => {
+    const store = storeRef.current;
+    const cal = calibrationRef.current;
+    if (!store || !cal) return;
+    if (!window.confirm('Delete the active calibration from this device?')) return;
+    await store.deleteCalibration(cal.id);
+    await store.putSetting(SETTING_KEYS.activeCalibrationId, null);
+    setCalibration(null);
+    setFramePoses(null);
+  }, []);
 
   // Boot: load the WASM detector early and open local storage.
   useEffect(() => {
@@ -76,6 +162,7 @@ export default function App() {
         if (cancelled) return s.close();
         storeRef.current = s;
         setSavedSessions((await s.listSessions()).length);
+        await restoreSettings(s);
       })
       .catch((e: Error) => setStoreError(`IndexedDB unavailable: ${e.message}`));
     const poll = setInterval(() => {
@@ -91,6 +178,31 @@ export default function App() {
       det.dispose();
       storeRef.current?.close();
     };
+  }, [restoreSettings]);
+
+  /** Metric pose for a camera frame, using the exact frame the detector processed. */
+  const handlePoses = useCallback((res: DetectionResult, capturedAt: number) => {
+    const cal = calibrationRef.current;
+    const ps = poseRef.current;
+    if (!cal || !ps.ready) {
+      setFramePoses(null);
+      return;
+    }
+    const fp = ps.estimate(res, capturedAt, cal, cameraIdRef.current, tagSizeRef.current);
+    setFramePoses(fp);
+    const s = sessionRef.current;
+    const valid = fp.outcomes.flatMap((o) => (o.ok ? [o.pose] : []));
+    if (s && valid.length && storeRef.current) {
+      const records: PoseRecord[] = valid.map((p) => ({ ...p, sessionId: s.id, source: 'camera' }));
+      storeRef.current
+        .addPoses(records)
+        .then(() => {
+          s.counts.poseEstimates = (s.counts.poseEstimates ?? 0) + records.length;
+        })
+        .catch((e: Error) => setStoreError(`Failed to save poses: ${e.message}`));
+    }
+    if (overlayRef.current)
+      drawDetections(overlayRef.current, res.detections, res.frameWidth, res.frameHeight, valid.map((p) => p.reprojection.projectedPx));
   }, []);
 
   const flushMotion = useCallback(async () => {
@@ -139,6 +251,7 @@ export default function App() {
     streamRef.current = null;
     clearOverlay(overlayRef.current);
     lastResultRef.current = null;
+    setFramePoses(null);
     await flushMotion();
     const s = sessionRef.current;
     const store = storeRef.current;
@@ -170,10 +283,15 @@ export default function App() {
       await attachStream(video, stream);
       const info = describeStream(stream);
       setCameraInfo(info);
+      cameraIdRef.current = toIdentity(info);
+      poseRef.current.resetHistory();
+      if (calibrationRef.current) ensureOpenCv();
 
       const p = await permPromise;
       setPerm(p);
       const s = newSession(info, p);
+      s.calibrationId = calibrationRef.current?.id ?? null;
+      s.tagSizeMm = tagSizeRef.current;
       sessionRef.current = s;
       setSession(s);
       await storeRef.current?.putSession(s).catch((e: Error) => setStoreError(`Failed to save session: ${e.message}`));
@@ -193,12 +311,16 @@ export default function App() {
       await det.ready();
       const sampler = new FrameSampler(video, det, {
         intervalMs: 400,
-        maxSide: 1280,
+        maxSide: PROCESSING_MAX_SIDE,
         onResult: (res, capturedAt) => {
           lastResultRef.current = res;
           setResult(res);
+          setResultAt(capturedAt);
+          const cur = sessionRef.current;
+          if (cur && !cur.processing) cur.processing = { width: res.frameWidth, height: res.frameHeight, maxSide: PROCESSING_MAX_SIDE };
           if (overlayRef.current) drawDetections(overlayRef.current, res.detections, res.frameWidth, res.frameHeight);
-          if (res.detections.length && sessionRef.current) void persistDetection(res, capturedAt, 'camera', sessionRef.current);
+          if (res.detections.length && cur) void persistDetection(res, capturedAt, 'camera', cur);
+          handlePoses(res, capturedAt);
         },
         onError: (e) => setError(`Detection error: ${e.message}`),
       });
@@ -212,7 +334,7 @@ export default function App() {
       setPhase('idle');
       void permPromise.then(setPerm);
     }
-  }, [flushMotion, persistDetection]);
+  }, [flushMotion, persistDetection, ensureOpenCv, handlePoses]);
 
   // Stop the camera when the page is hidden; avoids a live camera in the background.
   useEffect(() => {
@@ -274,6 +396,8 @@ export default function App() {
     await storeRef.current.clearAll();
     setSavedSessions(0);
     setSession(null);
+    setCalibration(null);
+    setFramePoses(null);
   }, [phase]);
 
   const cam = cameraSupport();
@@ -335,6 +459,20 @@ export default function App() {
         )}
       </section>
 
+      <PosePanel scanning={phase === 'scanning'} calibration={calibration} engine={poseEngine} engineError={poseError} frame={framePoses} />
+
+      <CalibrationPanel
+        scanning={phase === 'scanning'}
+        result={shown}
+        resultAt={resultAt}
+        camera={toIdentity(cameraInfo)}
+        tagSizeMm={tagSizeMm}
+        onTagSizeChange={onTagSizeChange}
+        calibration={calibration}
+        onSave={saveCalibration}
+        onDelete={deleteCalibration}
+      />
+
       {stillUrl && (
         <section className="card">
           <h2>
@@ -345,6 +483,9 @@ export default function App() {
             <canvas ref={stillOverlayRef} className="overlay" />
           </div>
           {stillResult && stillResult.detections.length > 0 ? <TagTable result={stillResult} /> : <p className="muted">No tag36h11 markers found.</p>}
+          <p className="muted small">
+            No metric pose for photos: the calibration describes the live video stream, and photos use a different resolution, crop and processing.
+          </p>
         </section>
       )}
 
@@ -409,6 +550,15 @@ export default function App() {
             {caps.orientationEvent ? 'present' : 'absent'}
             {caps.orientationNeedsPermission ? ', needs permission' : ''} · {perm?.orientation ?? 'not requested'}
           </dd>
+          <dt>OpenCV.js (local)</dt>
+          <dd data-testid="opencv-state">
+            {poseEngine}
+            {poseRef.current.capabilities
+              ? ` · solvePnP ${poseRef.current.method} · generic ${poseRef.current.capabilities.solvePnPGeneric ? 'yes' : 'no'} · refineLM ${poseRef.current.capabilities.refineLM ? 'yes' : 'no'}`
+              : ''}
+          </dd>
+          <dt>Session poses</dt>
+          <dd data-testid="pose-count">{session?.counts.poseEstimates ?? 0}</dd>
           <dt>IndexedDB</dt>
           <dd>{storeError ? 'error' : storeRef.current ? 'open' : 'opening'}</dd>
           <dt>Saved sessions</dt>
@@ -450,8 +600,8 @@ function TagTable({ result }: { result: DetectionResult }) {
         </div>
       ))}
       <p className="muted small">
-        Pixel coordinates in the {result.frameWidth}×{result.frameHeight} detector frame · {result.processingTimeMs.toFixed(0)} ms. 2D only, no 3D pose or
-        measurement.
+        Pixel coordinates in the {result.frameWidth}×{result.frameHeight} detector frame · {result.processingTimeMs.toFixed(0)} ms. 2D detector output; metric pose
+        (if calibrated) is shown below.
       </p>
     </div>
   );

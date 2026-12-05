@@ -25,6 +25,7 @@ export interface CameraInfo {
   facingMode: string | null;
   label: string;
   frameRate: number | null;
+  deviceId: string | null;
 }
 
 export function cameraSupport(): { supported: boolean; secureContext: boolean } {
@@ -99,6 +100,7 @@ export function describeStream(stream: MediaStream): CameraInfo | null {
     facingMode: s.facingMode ?? null,
     label: track.label,
     frameRate: s.frameRate ?? null,
+    deviceId: s.deviceId ?? null,
   };
 }
 
