@@ -1,4 +1,5 @@
 import { bounds, dimsValid, layoutRooms, roomAreaM2, roomCoverage, roomPolygon } from '../../home/geometry';
+import { buildFloor3D } from '../../home/geometry3d';
 import type { Room } from '../../home/types';
 
 const m = (mm: number) => (mm / 1000).toFixed(2);
@@ -87,6 +88,22 @@ export function FloorPlan({ rooms, title, onSelect }: { rooms: Room[]; title: st
           </g>
         );
       })}
+      {/* Openings from the shared 3D geometry (same layout): doors white gap + green tick, windows blue. */}
+      {buildFloor3D(rooms).flatMap((r) =>
+        r.edges.flatMap((e) =>
+          e.openings.map((o) => {
+            const tx = (e.b.x - e.a.x) / e.length, ty = (e.b.y - e.a.y) / e.length;
+            const p0 = { x: (e.a.x + tx * o.u0) * 1000, y: (e.a.y + ty * o.u0) * 1000 };
+            const p1 = { x: (e.a.x + tx * o.u1) * 1000, y: (e.a.y + ty * o.u1) * 1000 };
+            return (
+              <g key={`${r.room.id}-${o.id}`} data-testid={o.kind === 'door' ? 'plan-door' : 'plan-window'}>
+                <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke="#f8fafc" strokeWidth={110} />
+                <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={o.kind === 'door' ? '#16a34a' : '#38bdf8'} strokeWidth={o.kind === 'door' ? 30 : 45} />
+              </g>
+            );
+          }),
+        ),
+      )}
       <defs>
         <pattern id="hatch" width="300" height="300" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <rect width="300" height="300" fill="#f1f5f9" />

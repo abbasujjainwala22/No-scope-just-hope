@@ -1,6 +1,6 @@
 /** IndexedDB persistence for homes / floors / rooms / recordings (same "homescore" DB). */
 import { openDb, STORES } from '../storage/db';
-import type { Floor, Home, RecordingRef, Room } from './types';
+import type { ExtractedFrame, Floor, Home, RecordingRef, Room } from './types';
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -61,9 +61,41 @@ export class HomeStore {
 
   async deleteRoom(id: string): Promise<void> {
     const recs = await this.listRecordings(id);
-    const tx = this.db.transaction([STORES.rooms, STORES.recordings], 'readwrite');
+    const frames = await this.listFrames(id);
+    const tx = this.db.transaction([STORES.rooms, STORES.recordings, STORES.frames], 'readwrite');
     tx.objectStore(STORES.rooms).delete(id);
     for (const r of recs) tx.objectStore(STORES.recordings).delete(r.id);
+    for (const f of frames) tx.objectStore(STORES.frames).delete(f.id);
+    await done(tx);
+  }
+
+  async getRecording(id: string): Promise<RecordingRef | undefined> {
+    return req(this.db.transaction(STORES.recordings).objectStore(STORES.recordings).get(id));
+  }
+
+  /** Recordings of all rooms in a home (for the tour's video replay). */
+  listHomeRecordings(homeId: string): Promise<RecordingRef[]> {
+    return this.byIndex<RecordingRef>(STORES.recordings, 'homeId', homeId);
+  }
+
+  async putFrames(frames: ExtractedFrame[]): Promise<void> {
+    if (!frames.length) return;
+    const tx = this.db.transaction(STORES.frames, 'readwrite');
+    for (const f of frames) tx.objectStore(STORES.frames).put(f);
+    await done(tx);
+  }
+
+  async listFrames(roomId: string): Promise<ExtractedFrame[]> {
+    return (await this.byIndex<ExtractedFrame>(STORES.frames, 'roomId', roomId)).sort((a, b) => a.recordingId.localeCompare(b.recordingId) || a.timeSec - b.timeSec);
+  }
+
+  listHomeFrames(homeId: string): Promise<ExtractedFrame[]> {
+    return this.byIndex<ExtractedFrame>(STORES.frames, 'homeId', homeId);
+  }
+
+  async deleteFrames(ids: string[]): Promise<void> {
+    const tx = this.db.transaction(STORES.frames, 'readwrite');
+    for (const id of ids) tx.objectStore(STORES.frames).delete(id);
     await done(tx);
   }
 
@@ -77,11 +109,13 @@ export class HomeStore {
     const floors = await this.listFloors(id);
     const rooms = await this.listRooms(id);
     const recs = await this.byIndex<RecordingRef>(STORES.recordings, 'homeId', id);
-    const tx = this.db.transaction([STORES.homes, STORES.floors, STORES.rooms, STORES.recordings], 'readwrite');
+    const frames = await this.listHomeFrames(id);
+    const tx = this.db.transaction([STORES.homes, STORES.floors, STORES.rooms, STORES.recordings, STORES.frames], 'readwrite');
     tx.objectStore(STORES.homes).delete(id);
     floors.forEach((f) => tx.objectStore(STORES.floors).delete(f.id));
     rooms.forEach((r) => tx.objectStore(STORES.rooms).delete(r.id));
     recs.forEach((r) => tx.objectStore(STORES.recordings).delete(r.id));
+    frames.forEach((f) => tx.objectStore(STORES.frames).delete(f.id));
     await done(tx);
   }
 }

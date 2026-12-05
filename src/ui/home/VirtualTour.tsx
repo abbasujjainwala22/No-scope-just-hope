@@ -1,0 +1,471 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { arrivalPoint, buildFloor3D, insideWithMargin, nearDoorway, type P2, type Room3D } from '../../home/geometry3d';
+import type { ExtractedFrame, Floor, RecordingRef, Room, SurfaceAssignment, SurfaceId } from '../../home/types';
+import { disposeScene, labelSprite, slab, wallMeshes, WALL_T } from '../../tour/threeUtil';
+
+interface Props {
+  floors: Floor[];
+  rooms: Room[];
+  frames: Map<string, ExtractedFrame>;
+  recordings: RecordingRef[];
+  floorId: string;
+  roomId: string | null;
+  eyeHeightM: number;
+  onLocation: (floorId: string, roomId: string) => void;
+  onExit: (to: 'plan' | '3d') => void;
+}
+
+const SPEED = 1.3; // m/s
+const LOOK = 0.005; // rad per px
+
+/** Fit an image of aspect `ar` (w/h) inside a W×H box. */
+export function containFit(ar: number, W: number, H: number): { w: number; h: number } {
+  return W / H > ar ? { w: H * ar, h: H } : { w: W, h: W / ar };
+}
+
+/**
+ * First-person tour. Geometry: buildFloor3D (same source as 2D plan and 3D
+ * Floor View). Visuals: ONLY frames the user extracted from their own room
+ * recording and assigned to a surface. Unassigned walls stay neutral and are
+ * labelled NOT CAPTURED.
+ */
+export function VirtualTour(props: Props) {
+  const { floors, rooms, frames, recordings, eyeHeightM, onLocation, onExit } = props;
+  const mount = useRef<HTMLDivElement>(null);
+  const [floorId, setFloorId] = useState(props.floorId);
+  const [roomId, setRoomId] = useState<string | null>(props.roomId);
+  const [photo, setPhoto] = useState<{ frame: ExtractedFrame; label: string } | null>(null);
+  const [video, setVideo] = useState<{ url: string; label: string } | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const floorRooms = useMemo(() => rooms.filter((r) => r.floorId === floorId), [rooms, floorId]);
+  const r3 = useMemo(() => buildFloor3D(floorRooms), [floorRooms]);
+  const cam = useRef({ x: 0, z: 0, yaw: 0, pitch: 0 });
+  const pendingArrival = useRef<{ roomId: string; from: string | null } | null>({ roomId: props.roomId ?? '', from: null });
+  const keys = useRef(new Set<string>());
+  const currentRoom = useRef<Room3D | null>(null);
+  const goRef = useRef<(roomId: string, from: string | null) => void>(() => undefined);
+
+  const placeIn = useCallback((target: Room3D, from: string | null) => {
+    // Without a doorway to arrive through, face the first wall that has a video photo.
+    const photoEdge = target.edges.find((e) => target.room.surfaces?.[`wall-${e.wall}` as SurfaceId]);
+    const defaultFacing: P2 = photoEdge ? { x: -photoEdge.inward.x, y: -photoEdge.inward.y } : { x: 0, y: 1 };
+    const a = from ? arrivalPoint(target, from) : { p: target.centre, facing: defaultFacing };
+    let p = a.p;
+    if (!insideWithMargin(p, target, 0.25)) p = target.centre;
+    cam.current.x = p.x;
+    cam.current.z = p.y;
+    cam.current.yaw = Math.atan2(-a.facing.x, -a.facing.y);
+    cam.current.pitch = 0;
+    currentRoom.current = target;
+  }, []);
+
+  const go = useCallback(
+    (targetId: string, from: string | null) => {
+      const target = rooms.find((r) => r.id === targetId);
+      if (!target) return;
+      if (target.floorId !== floorId) {
+        pendingArrival.current = { roomId: targetId, from };
+        setFloorId(target.floorId);
+      } else {
+        const t3 = r3.find((r) => r.room.id === targetId);
+        if (t3) placeIn(t3, from);
+      }
+      setRoomId(targetId);
+      onLocation(target.floorId, targetId);
+      setHint(`Entered ${target.name}`);
+      setTimeout(() => setHint(null), 1500);
+    },
+    [rooms, floorId, r3, placeIn, onLocation],
+  );
+  goRef.current = go;
+
+  // Build scene for the current floor.
+  useEffect(() => {
+    const el = mount.current;
+    if (!el || !r3.length) return;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xdfe7ef);
+    const camera = new THREE.PerspectiveCamera(70, el.clientWidth / el.clientHeight, 0.05, 200);
+    camera.rotation.order = 'YXZ';
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    renderer.setSize(el.clientWidth, el.clientHeight);
+    el.appendChild(renderer.domElement);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb0b8c0, 2.2));
+    const loader = new THREE.TextureLoader();
+    const urls: string[] = [];
+    const pickables: THREE.Object3D[] = [];
+    const tex = (f: ExtractedFrame) => {
+      const url = URL.createObjectURL(f.blob);
+      urls.push(url);
+      const t = loader.load(url);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    const neutralWall = new THREE.MeshStandardMaterial({ color: 0xeef1f4 });
+    const uncapturedWall = new THREE.MeshStandardMaterial({ color: 0xd9dde2 });
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0xc9b9a3, side: THREE.DoubleSide });
+    const ceilMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
+    const doorMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.25, side: THREE.DoubleSide });
+    const deadDoorMat = new THREE.MeshBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.2, side: THREE.DoubleSide });
+    const glassMat = new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
+
+    const photoPlane = (f: ExtractedFrame, w: number, h: number, mode: SurfaceAssignment['mode'], label: string) => {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ map: tex(f), side: THREE.FrontSide });
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      plane.userData = { kind: 'photo', frameId: f.id, label };
+      pickables.push(plane);
+      g.add(plane);
+      if (mode === 'panel') {
+        const border = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.06, h + 0.06), new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+        border.position.z = -0.005;
+        g.add(border);
+        const cap = labelSprite([`${label}`, `video frame @ ${f.timeSec.toFixed(1)} s · tap to enlarge`], { scale: 0.22 });
+        cap.position.set(0, -h / 2 - 0.12, 0.01);
+        g.add(cap);
+      }
+      return g;
+    };
+
+    for (const r of r3) {
+      const s = r.room.surfaces ?? {};
+      scene.add(slab(r, 0, floorMat));
+      scene.add(slab(r, r.heightM, ceilMat, true));
+      const wallsWithPhoto = new Set<number>();
+      // Primary edge per logical wall (longest), used for photos.
+      const primary = new Map<number, number>();
+      r.edges.forEach((e, k) => {
+        if (!primary.has(e.wall) || r.edges[primary.get(e.wall)!].length < e.length) primary.set(e.wall, k);
+      });
+      r.edges.forEach((e, k) => {
+        const sid = `wall-${e.wall}` as SurfaceId;
+        const a = primary.get(e.wall) === k ? s[sid] : undefined;
+        const f = a ? frames.get(a.frameId) : undefined;
+        for (const m of wallMeshes(e, r.heightM, f ? neutralWall : uncapturedWall)) scene.add(m);
+        const n = e.inward, tx = (e.b.x - e.a.x) / e.length, ty = (e.b.y - e.a.y) / e.length;
+        const along = (u: number, off: number, y: number) => new THREE.Vector3(e.a.x + tx * u + n.x * off, y, e.a.y + ty * u + n.y * off);
+        const face = Math.atan2(n.x, n.y);
+        if (f && a) {
+          wallsWithPhoto.add(e.wall);
+          const ar = f.width / f.height;
+          const box =
+            a.mode === 'texture' ? { W: e.length - 0.1, H: r.heightM - 0.1, y: r.heightM / 2 } : { W: Math.min(e.length * 0.8, 2.4), H: Math.min(r.heightM * 0.55, 1.4), y: Math.min(1.55, r.heightM - 0.9) };
+          const fit = containFit(ar, box.W, box.H);
+          const g = photoPlane(f, fit.w, fit.h, a.mode, `${r.room.name} · Wall ${e.wall}`);
+          g.position.copy(along(e.length / 2, WALL_T / 2 + (a.mode === 'texture' ? 0.006 : 0.08), box.y));
+          g.rotation.y = face;
+          scene.add(g);
+        } else if (primary.get(e.wall) === k) {
+          const lab = labelSprite([`Wall ${e.wall}`, 'NOT CAPTURED'], { bg: 'rgba(100,116,139,0.85)', scale: 0.3 });
+          lab.position.copy(along(e.length / 2, 0.3, Math.min(2, r.heightM - 0.3)));
+          scene.add(lab);
+        }
+        for (const o of e.openings) {
+          const uc = (o.u0 + o.u1) / 2;
+          const plane = new THREE.Mesh(new THREE.PlaneGeometry(o.u1 - o.u0, o.v1 - o.v0), o.kind === 'window' ? glassMat : o.toRoomId ? doorMat : deadDoorMat);
+          plane.position.copy(along(uc, 0, (o.v0 + o.v1) / 2));
+          plane.rotation.y = face;
+          scene.add(plane);
+          if (o.kind === 'door') {
+            const target = rooms.find((x) => x.id === o.toRoomId);
+            plane.userData = { kind: 'door', toRoomId: o.toRoomId, from: r.room.id };
+            pickables.push(plane);
+            const lab = labelSprite([target ? `→ ${target.name}` : 'Doorway', target ? (target.floorId !== r.room.floorId ? 'other floor · tap' : 'tap or walk through') : 'not linked'], {
+              bg: target ? 'rgba(21,128,61,0.9)' : 'rgba(71,85,105,0.85)',
+              scale: 0.25,
+            });
+            lab.position.copy(along(uc, 0.15, o.v1 + 0.2));
+            scene.add(lab);
+          }
+        }
+      });
+      const entrance = s.entrance && frames.get(s.entrance.frameId);
+      if (entrance) {
+        // Shown beside the first door (or on wall 1) as a reference panel.
+        const door = r.edges.flatMap((e) => e.openings.filter((o) => o.kind === 'door').map((o) => ({ e, o })))[0];
+        const e = door?.e ?? r.edges[0];
+        const u = door ? Math.min(e.length - 0.5, door.o.u1 + 0.6) : e.length * 0.25;
+        const fit = containFit(entrance.width / entrance.height, 0.9, 0.7);
+        const g = photoPlane(entrance, fit.w, fit.h, 'panel', `${r.room.name} · Entrance`);
+        const tx = (e.b.x - e.a.x) / e.length, ty = (e.b.y - e.a.y) / e.length;
+        g.position.set(e.a.x + tx * u + e.inward.x * 0.1, 1.5, e.a.y + ty * u + e.inward.y * 0.1);
+        g.rotation.y = Math.atan2(e.inward.x, e.inward.y);
+        scene.add(g);
+      }
+      for (const [sid, y, up] of [
+        ['floor', 0.01, true],
+        ['ceiling', r.heightM - 0.01, false],
+      ] as const) {
+        const a = s[sid];
+        const f = a && frames.get(a.frameId);
+        if (!f) continue;
+        const xs = r.poly.map((p) => p.x), ys = r.poly.map((p) => p.y);
+        const fit = containFit(f.width / f.height, (Math.max(...xs) - Math.min(...xs)) * 0.8, (Math.max(...ys) - Math.min(...ys)) * 0.8);
+        const g = photoPlane(f, fit.w, fit.h, 'texture', `${r.room.name} · ${sid}`);
+        g.position.set(r.centre.x, y, r.centre.y);
+        g.rotation.x = up ? -Math.PI / 2 : Math.PI / 2;
+        scene.add(g);
+      }
+      const lab = labelSprite([r.room.name, r.verified ? `${(r.room.dims.lengthMm! / 1000).toFixed(2)} × ${(r.room.dims.widthMm! / 1000).toFixed(2)} m` : 'UNVERIFIED size'], {
+        scale: 0.3,
+      });
+      lab.position.set(r.centre.x, r.heightM - 0.25, r.centre.y);
+      scene.add(lab);
+      void wallsWithPhoto;
+    }
+
+    // Expose what was built (photo planes from real frames) for diagnostics/e2e.
+    el.dataset.photos = String(pickables.filter((p) => p.userData.kind === 'photo').length);
+    el.dataset.doors = String(pickables.filter((p) => p.userData.kind === 'door').length);
+
+    // Initial / pending placement.
+    const pend = pendingArrival.current;
+    const target = (pend && r3.find((r) => r.room.id === pend.roomId)) || r3.find((r) => r.room.id === roomId) || r3[0];
+    if (pend || !currentRoom.current || !r3.some((r) => r.room.id === currentRoom.current!.room.id)) placeIn(target, pend?.from ?? null);
+    else currentRoom.current = r3.find((r) => r.room.id === currentRoom.current!.room.id)!;
+    pendingArrival.current = null;
+    if (target.room.id !== roomId) setRoomId(target.room.id);
+
+    // Look: drag; tap: raycast pickables.
+    const ray = new THREE.Raycaster();
+    let drag: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+      if (drag) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY };
+      renderer.domElement.setPointerCapture(e.pointerId);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      cam.current.yaw -= (e.clientX - drag.x) * LOOK;
+      cam.current.pitch = Math.max(-1.2, Math.min(1.2, cam.current.pitch - (e.clientY - drag.y) * LOOK));
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const tap = Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6;
+      drag = null;
+      if (!tap) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camera);
+      const hit = ray.intersectObjects(pickables, false)[0];
+      if (!hit) return;
+      const u = hit.object.userData;
+      if (u.kind === 'photo') {
+        const f = frames.get(u.frameId);
+        if (f) setPhoto({ frame: f, label: u.label });
+      } else if (u.kind === 'door') {
+        if (u.toRoomId) goRef.current(u.toRoomId, u.from);
+        else {
+          setHint('This doorway is not linked to a room. Link it in the room editor.');
+          setTimeout(() => setHint(null), 2000);
+        }
+      }
+    };
+    const el2 = renderer.domElement;
+    el2.style.touchAction = 'none';
+    el2.addEventListener('pointerdown', onDown);
+    el2.addEventListener('pointermove', onMove);
+    el2.addEventListener('pointerup', onUp);
+    el2.addEventListener('pointercancel', onUp);
+
+    let last = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const k = keys.current;
+      const fwd = (k.has('f') ? 1 : 0) - (k.has('b') ? 1 : 0);
+      const side = (k.has('r') ? 1 : 0) - (k.has('l') ? 1 : 0);
+      const turn = (k.has('tl') ? 1 : 0) - (k.has('tr') ? 1 : 0);
+      cam.current.yaw += turn * 1.6 * dt;
+      if (fwd || side) {
+        const c = cam.current;
+        const dirX = -Math.sin(c.yaw), dirZ = -Math.cos(c.yaw);
+        const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
+        const mx = (dirX * fwd + rx * side) * SPEED * dt, mz = (dirZ * fwd + rz * side) * SPEED * dt;
+        const room = currentRoom.current;
+        if (room) {
+          const p = { x: c.x + mx, y: c.z + mz };
+          if (insideWithMargin(p, room)) (c.x = p.x), (c.z = p.y);
+          else {
+            const door = nearDoorway({ x: c.x, y: c.z }, room);
+            const outward = door && mx * -door.edge.inward.x + mz * -door.edge.inward.y > 0;
+            if (door && outward && door.opening.toRoomId) goRef.current(door.opening.toRoomId, room.room.id);
+            else if (insideWithMargin({ x: c.x + mx, y: c.z }, room)) c.x += mx; // slide along walls
+            else if (insideWithMargin({ x: c.x, y: c.z + mz }, room)) c.z += mz;
+          }
+        }
+      }
+      camera.position.set(cam.current.x, eyeHeightM, cam.current.z);
+      camera.rotation.set(cam.current.pitch, cam.current.yaw, 0);
+      renderer.render(scene, camera);
+      if ((frame & 7) === 0) el.dataset.pos = `${cam.current.x.toFixed(2)},${cam.current.z.toFixed(2)},${cam.current.yaw.toFixed(3)}`;
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    const ro = new ResizeObserver(() => {
+      camera.aspect = el.clientWidth / el.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(el.clientWidth, el.clientHeight);
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+      el2.removeEventListener('pointerdown', onDown);
+      el2.removeEventListener('pointermove', onMove);
+      el2.removeEventListener('pointerup', onUp);
+      el2.removeEventListener('pointercancel', onUp);
+      disposeScene(scene);
+      renderer.dispose();
+      el.removeChild(el2);
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [r3, frames, eyeHeightM]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keyboard (desktop).
+  useEffect(() => {
+    const map: Record<string, string> = { w: 'f', arrowup: 'f', s: 'b', arrowdown: 'b', a: 'l', d: 'r', q: 'tl', arrowleft: 'tl', e: 'tr', arrowright: 'tr' };
+    const dn = (e: KeyboardEvent) => {
+      const k = map[e.key.toLowerCase()];
+      if (k && !(e.target instanceof HTMLInputElement)) keys.current.add(k);
+    };
+    const up = (e: KeyboardEvent) => {
+      const k = map[e.key.toLowerCase()];
+      if (k) keys.current.delete(k);
+    };
+    window.addEventListener('keydown', dn);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', dn);
+      window.removeEventListener('keyup', up);
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (video) URL.revokeObjectURL(video.url);
+    },
+    [video],
+  );
+
+  const room = rooms.find((r) => r.id === roomId) ?? null;
+  const roomRecs = recordings.filter((r) => r.roomId === roomId && r.blob).sort((a, b) => b.startedAt - a.startedAt);
+  const photoWalls = room ? (['wall-1', 'wall-2', 'wall-3', 'wall-4'] as SurfaceId[]).filter((s) => room.surfaces?.[s] && frames.has(room.surfaces[s]!.frameId)).length : 0;
+  const hold = (k: string) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      keys.current.add(k);
+      try {
+        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+      } catch {
+        /* capture is optional; holding still works */
+      }
+    },
+    onPointerUp: () => keys.current.delete(k),
+    onPointerCancel: () => keys.current.delete(k),
+    onPointerLeave: () => keys.current.delete(k),
+  });
+
+  return (
+    <div className="tour" data-testid="tour">
+      <div className="tour-top">
+        <button className="btn secondary small" onClick={() => onExit('plan')} data-testid="tour-exit-plan">
+          ← 2D plan
+        </button>
+        <button className="btn secondary small" onClick={() => onExit('3d')} data-testid="tour-exit-3d">
+          3D Floor View
+        </button>
+      </div>
+      <div className="tour-nav">
+        <div className="seg small-seg">
+          {[...floors]
+            .sort((a, b) => a.level - b.level)
+            .map((f) => (
+              <button
+                key={f.id}
+                className={f.id === floorId ? 'on' : ''}
+                onClick={() => {
+                  const first = rooms.find((r) => r.floorId === f.id);
+                  if (first) go(first.id, null);
+                }}
+                disabled={!rooms.some((r) => r.floorId === f.id)}
+                data-testid="tour-floor"
+              >
+                {f.name}
+              </button>
+            ))}
+        </div>
+        <div className="seg small-seg wrap">
+          {floorRooms.map((r) => (
+            <button key={r.id} className={r.id === roomId ? 'on' : ''} onClick={() => go(r.id, null)} data-testid="tour-room">
+              {r.name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="tour-view">
+        <div ref={mount} className="tour-canvas" data-testid="tour-canvas" />
+        <div className="tour-hud" data-testid="tour-hud">
+          <strong data-testid="tour-current">{room?.name ?? '–'}</strong>
+          <span>
+            {photoWalls}/4 walls with video photos · {room?.dims.confirmed ? 'user-confirmed size' : 'UNVERIFIED size'}
+          </span>
+        </div>
+        {hint && <div className="tour-hint">{hint}</div>}
+        <div className="pad">
+          <button {...hold('tl')} aria-label="turn left">⟲</button>
+          <button {...hold('f')} aria-label="forward" data-testid="mv-fwd">
+            ▲
+          </button>
+          <button {...hold('tr')} aria-label="turn right">⟳</button>
+          <button {...hold('l')} aria-label="step left">◀</button>
+          <button {...hold('b')} aria-label="back">▼</button>
+          <button {...hold('r')} aria-label="step right">▶</button>
+        </div>
+        <button
+          className="btn start small video-btn"
+          disabled={!roomRecs.length}
+          onClick={() => {
+            const r = roomRecs[0];
+            if (r?.blob) setVideo({ url: URL.createObjectURL(r.blob), label: `${room?.name} · recorded ${new Date(r.startedAt).toLocaleString()}` });
+          }}
+          data-testid="tour-video"
+        >
+          {roomRecs.length ? '▶ Original recording' : 'No recording'}
+        </button>
+        {video && (
+          <div className="tour-video" data-testid="tour-video-panel">
+            <div className="row-between">
+              <span className="small">{video.label}</span>
+              <button className="link" onClick={() => setVideo(null)}>
+                close
+              </button>
+            </div>
+            <video src={video.url} controls autoPlay playsInline muted data-testid="tour-video-el" />
+          </div>
+        )}
+      </div>
+      <p className="muted small">
+        Drag to look around · hold arrows (or W/A/S/D, Q/E) to move · walk or tap through green doorways · tap a photo to enlarge. Geometry from user-confirmed
+        dimensions; pictures are stills from your own recording, not a 3D reconstruction.
+      </p>
+      {photo && <PhotoViewer frame={photo.frame} label={photo.label} onClose={() => setPhoto(null)} />}
+    </div>
+  );
+}
+
+function PhotoViewer({ frame, label, onClose }: { frame: ExtractedFrame; label: string; onClose: () => void }) {
+  const [url] = useState(() => URL.createObjectURL(frame.blob));
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  return (
+    <div className="modal" onClick={onClose} data-testid="photo-viewer">
+      <img src={url} alt={label} />
+      <p className="small">
+        {label} · frame at {frame.timeSec.toFixed(1)} s of the original recording · {frame.width}×{frame.height}
+      </p>
+    </div>
+  );
+}

@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assess, DEFAULT_DEMO_RULESET, type DemoRuleset } from '../../home/assessment';
 import { defaultCheckpoints, dimsValid, emptyDims, floorCoverage, roomAreaM2, roomCoverage, validateDims } from '../../home/geometry';
 import { HomeStore } from '../../home/homeStore';
 import type { Checkpoint, CheckpointKind, CheckpointStatus, Floor, Home, RecordingRef, Room, RoomType } from '../../home/types';
 import { newSessionId } from '../../storage/db';
 import { FloorPlan } from './FloorPlan';
+import { FrameStudio } from './FrameStudio';
+import { OpeningsEditor } from './OpeningsEditor';
 import { RoomCapture } from './RoomCapture';
+
+// Three.js is heavy: load the 3D views only when opened.
+const FloorView3D = lazy(() => import('./FloorView3D').then((m) => ({ default: m.FloorView3D })));
+const VirtualTour = lazy(() => import('./VirtualTour').then((m) => ({ default: m.VirtualTour })));
+import type { ExtractedFrame } from '../../home/types';
+
+type PlanMode = '2d' | '3d' | 'tour';
+const MODE_KEY = 'homescore.planMode';
 
 type View =
   | { name: 'dashboard' }
@@ -55,6 +65,11 @@ export function HomeApp() {
     }
   });
   const activeRec = useRef<string | null>(null);
+  const [planMode, setPlanMode] = useState<PlanMode>(() => (['2d', '3d', 'tour'].includes(localStorage.getItem(MODE_KEY) ?? '') ? (localStorage.getItem(MODE_KEY) as PlanMode) : '2d'));
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [tourFrames, setTourFrames] = useState<Map<string, ExtractedFrame>>(new Map());
+  const [tourRecs, setTourRecs] = useState<RecordingRef[]>([]);
+  useEffect(() => localStorage.setItem(MODE_KEY, planMode), [planMode]);
 
   useEffect(() => localStorage.setItem(VIEW_KEY, JSON.stringify(view)), [view]);
   useEffect(() => localStorage.setItem(RULES_KEY, JSON.stringify(rules)), [rules]);
@@ -93,12 +108,15 @@ export function HomeApp() {
 
   const roomId = view.name === 'room' ? view.roomId : null;
   useEffect(() => {
-    if (ready && roomId) void storeRef.current!.listRecordings(roomId).then(setRecordings);
+    // Clear first so a room never briefly shows another room's recordings.
+    setRecordings([]);
+    if (ready && roomId) void storeRef.current!.listRecordings(roomId).then((rs) => setRecordings(rs.filter((r) => r.roomId === roomId)));
   }, [ready, roomId]);
 
   const home = homes.find((h) => h.id === homeId) ?? null;
   const floorRooms = useMemo(() => rooms.filter((r) => r.floorId === floorId), [rooms, floorId]);
   const room = rooms.find((r) => r.id === roomId) ?? null;
+  const selectedRoom = rooms.find((r) => r.id === selectedRoomId) ?? null;
 
   const saveRoom = useCallback(async (r: Room) => {
     const next = { ...r, updatedAt: Date.now() };
@@ -113,6 +131,47 @@ export function HomeApp() {
     await storeRef.current!.putFloor({ id: newSessionId(), homeId: h.id, name: 'Ground floor', level: 0, createdAt: now });
     setHomes(await storeRef.current!.listHomes());
     setView({ name: 'home', homeId: h.id });
+  };
+
+  // After a reload in tour mode, reload the tour's frames and recordings from IndexedDB.
+  const tourLoadedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || !homeId || planMode !== 'tour' || tourLoadedFor.current === homeId) return;
+    tourLoadedFor.current = homeId;
+    const s = storeRef.current!;
+    void Promise.all([s.listHomeFrames(homeId), s.listHomeRecordings(homeId)]).then(([fs, recs]) => {
+      setTourFrames(new Map(fs.map((f) => [f.id, f])));
+      setTourRecs(recs);
+    });
+  }, [ready, homeId, planMode]);
+
+  /** Load this home's extracted frames + recordings from IndexedDB and open the tour. */
+  const openTour = async (startRoomId?: string) => {
+    if (!home) return;
+    const s = storeRef.current!;
+    const [fs, recs] = await Promise.all([s.listHomeFrames(home.id), s.listHomeRecordings(home.id)]);
+    setTourFrames(new Map(fs.map((f) => [f.id, f])));
+    setTourRecs(recs);
+    tourLoadedFor.current = home.id;
+    if (startRoomId) {
+      setSelectedRoomId(startRoomId);
+      const r = rooms.find((x) => x.id === startRoomId);
+      if (r) setFloorId(r.floorId);
+    }
+    setPlanMode('tour');
+  };
+
+  const saveTour = async (patch: Partial<NonNullable<Home['tour']>>) => {
+    if (!home) return;
+    const next: Home = { ...home, tour: { startRoomId: null, eyeHeightMm: 1600, ...home.tour, ...patch, updatedAt: Date.now() }, updatedAt: Date.now() };
+    setHomes((hs) => hs.map((h) => (h.id === next.id ? next : h)));
+    await storeRef.current!.putHome(next);
+  };
+
+  /** Save a room plus, optionally, a second room changed by the same edit (reciprocal doorway). */
+  const saveRooms = async (r: Room, linked?: Room) => {
+    await saveRoom(r);
+    if (linked) await saveRoom(linked);
   };
 
   const addFloor = async () => {
@@ -200,6 +259,20 @@ export function HomeApp() {
         </section>
         <CheckpointList room={room} activeRecording={() => activeRec.current} onChange={saveRoom} />
         <DimensionsForm room={room} onSave={saveRoom} />
+        <OpeningsEditor room={room} rooms={rooms} floors={floors} newId={newSessionId} onSave={saveRooms} />
+        <FrameStudio room={room} recordings={recordings} store={storeRef.current!} newId={newSessionId} onSaveRoom={saveRoom} />
+        <div className="controls">
+          <button
+            className="btn start"
+            onClick={() => {
+              setView({ name: 'home', homeId: home.id });
+              void openTour(room.id);
+            }}
+            data-testid="room-open-tour"
+          >
+            Enter {room.name} in 3D virtual tour
+          </button>
+        </div>
         <RoomCoverageCard room={room} />
         <PositionForm room={room} onSave={saveRoom} />
         <div className="controls">
@@ -312,13 +385,72 @@ export function HomeApp() {
         <>
           <section className="card">
             <h2>
-              {floor.name} plan <span className="badge">USER-CONFIRMED DIMENSIONS</span>
+              {floor.name} <span className="badge">USER-CONFIRMED DIMENSIONS</span>
             </h2>
-            <FloorPlan rooms={floorRooms} title={floor.name} onSelect={(id) => setView({ name: 'room', homeId: home.id, roomId: id })} />
-            <p className="muted small legend">
-              <span className="sw solid" /> wall captured <span className="sw dash" /> not captured <span className="sw miss" /> marked missing{' '}
-              <span className="sw hatch" /> unverified (no confirmed dimensions, 3 m placeholder)
-            </p>
+            <div className="seg" data-testid="plan-mode">
+              <button className={planMode === '2d' ? 'on' : ''} onClick={() => setPlanMode('2d')} data-testid="mode-2d">
+                2D Floor Plan
+              </button>
+              <button className={planMode === '3d' ? 'on' : ''} onClick={() => setPlanMode('3d')} data-testid="mode-3d">
+                3D Floor View
+              </button>
+              <button className={planMode === 'tour' ? 'on' : ''} onClick={() => void openTour()} disabled={!rooms.length} data-testid="mode-tour">
+                3D Virtual Tour
+              </button>
+            </div>
+            {selectedRoom && planMode !== 'tour' && (
+              <p className="small" data-testid="selected-room">
+                Selected: <strong>{selectedRoom.name}</strong>{' '}
+                <button className="link" onClick={() => setView({ name: 'room', homeId: home.id, roomId: selectedRoom.id })}>
+                  open room
+                </button>{' '}
+                ·{' '}
+                <button className="link" onClick={() => void openTour(selectedRoom.id)} data-testid="enter-room-tour">
+                  enter in virtual tour
+                </button>
+              </p>
+            )}
+            {planMode === '2d' && (
+              <>
+                <FloorPlan rooms={floorRooms} title={floor.name} onSelect={(id) => (selectedRoomId === id ? setView({ name: 'room', homeId: home.id, roomId: id }) : setSelectedRoomId(id))} />
+                <p className="muted small legend">
+                  <span className="sw solid" /> wall captured <span className="sw dash" /> not captured <span className="sw miss" /> marked missing{' '}
+                  <span className="sw hatch" /> unverified (no confirmed dimensions, 3 m placeholder) · tap a room to select, tap again to open
+                </p>
+              </>
+            )}
+            <Suspense fallback={<div className="view3d" />}>
+            {planMode === '3d' && (
+              <FloorView3D
+                floors={floors}
+                rooms={rooms}
+                floorId={floorId}
+                onSelectRoom={(id) => {
+                  setSelectedRoomId(id);
+                  const r = rooms.find((x) => x.id === id);
+                  if (r && r.floorId !== floorId) setFloorId(r.floorId);
+                }}
+              />
+            )}
+            {planMode === 'tour' && (
+              <VirtualTour
+                key={home.id}
+                floors={floors}
+                rooms={rooms}
+                frames={tourFrames}
+                recordings={tourRecs}
+                floorId={floorId!}
+                roomId={selectedRoomId ?? home.tour?.startRoomId ?? null}
+                eyeHeightM={(home.tour?.eyeHeightMm ?? 1600) / 1000}
+                onLocation={(fid, rid) => {
+                  setFloorId(fid);
+                  setSelectedRoomId(rid);
+                  void saveTour({ startRoomId: rid });
+                }}
+                onExit={(to) => setPlanMode(to === 'plan' ? '2d' : '3d')}
+              />
+            )}
+            </Suspense>
           </section>
           <section className="card" data-testid="coverage">
             <h2>Coverage: {floor.name}</h2>

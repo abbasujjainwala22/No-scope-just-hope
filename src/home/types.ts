@@ -9,6 +9,7 @@ export interface Home {
   address: string;
   createdAt: number;
   updatedAt: number;
+  tour?: TourConfig;
 }
 
 export interface Floor {
@@ -50,6 +51,70 @@ export interface RoomDimensions {
   source: 'user-confirmed';
 }
 
+export type WallIndex = 1 | 2 | 3 | 4;
+
+/** Door opening placed on a wall (user-entered). `toRoomId` links rooms for tour navigation. */
+export interface Doorway {
+  id: string;
+  wall: WallIndex;
+  /** Distance from the wall's start corner to the opening centre (mm). */
+  offsetMm: number;
+  widthMm: number;
+  heightMm: number;
+  toRoomId: string | null;
+}
+
+export interface WindowSpec {
+  id: string;
+  wall: WallIndex;
+  offsetMm: number;
+  widthMm: number;
+  heightMm: number;
+  sillMm: number;
+}
+
+export type SurfaceId = 'wall-1' | 'wall-2' | 'wall-3' | 'wall-4' | 'entrance' | 'floor' | 'ceiling';
+export const SURFACES: SurfaceId[] = ['wall-1', 'wall-2', 'wall-3', 'wall-4', 'entrance', 'floor', 'ceiling'];
+
+/**
+ * A user-chosen photo for a surface. 'texture' maps the photo flat onto the
+ * surface (only sensible for straight-on shots); 'panel' shows it as an
+ * in-world photo panel and makes no geometric claim.
+ */
+export interface SurfaceAssignment {
+  frameId: string;
+  mode: 'texture' | 'panel';
+  assignedAt: number;
+  /** How the assignment was made: user picked, or user accepted a checkpoint-time suggestion. */
+  via: 'manual' | 'checkpoint-suggestion';
+}
+
+/** A still extracted locally from a room recording. */
+export interface ExtractedFrame {
+  id: string;
+  homeId: string;
+  floorId: string;
+  roomId: string;
+  recordingId: string;
+  /** Position in the original video (seconds). */
+  timeSec: number;
+  width: number;
+  height: number;
+  /** JPEG, longest side ≤ 960 px. */
+  blob: Blob;
+  sizeBytes: number;
+  sharpness: number;
+  /** User kept this frame as a candidate. */
+  selected: boolean;
+  createdAt: number;
+}
+
+export interface TourConfig {
+  startRoomId: string | null;
+  eyeHeightMm: number;
+  updatedAt: number;
+}
+
 export interface Room {
   id: string;
   homeId: string;
@@ -57,6 +122,9 @@ export interface Room {
   name: string;
   type: RoomType;
   dims: RoomDimensions;
+  doorways?: Doorway[];
+  windows?: WindowSpec[];
+  surfaces?: Partial<Record<SurfaceId, SurfaceAssignment>>;
   /** Position of the room's top-left corner on the floor plan (mm). null = auto layout. */
   positionMm: { x: number; y: number } | null;
   checkpoints: Checkpoint[];

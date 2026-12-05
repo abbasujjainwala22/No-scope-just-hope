@@ -9,7 +9,7 @@ import type { MeasurementRecord } from '../measurement/measurementLog';
 import type { CalibrationRecord, DetectionEventRecord, MotionSampleRecord, PoseRecord, ScanSession, SettingRecord } from './types';
 
 export const DB_NAME = 'homescore';
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 
 export const STORES = {
   sessions: 'sessions',
@@ -23,6 +23,7 @@ export const STORES = {
   floors: 'floors',
   rooms: 'rooms',
   recordings: 'recordings',
+  frames: 'frames',
 } as const;
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -79,6 +80,13 @@ export function openDb(factory: IDBFactory = indexedDB, name = DB_NAME): Promise
         const rec = db.createObjectStore(STORES.recordings, { keyPath: 'id' });
         rec.createIndex('roomId', 'roomId');
         rec.createIndex('homeId', 'homeId');
+      }
+      if (old < 5) {
+        // Virtual tour: JPEG stills extracted locally from room recordings.
+        const f = db.createObjectStore(STORES.frames, { keyPath: 'id' });
+        f.createIndex('roomId', 'roomId');
+        f.createIndex('homeId', 'homeId');
+        f.createIndex('recordingId', 'recordingId');
       }
     };
     open.onsuccess = () => resolve(open.result);

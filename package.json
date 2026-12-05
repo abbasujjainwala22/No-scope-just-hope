@@ -15,17 +15,20 @@
     "e2e:pose": "node tests/e2e/run-pose-e2e.mjs",
     "e2e:calib": "node tests/e2e/run-calibration-e2e.mjs",
     "e2e:plan": "node tests/e2e/run-floorplan-e2e.mjs",
+    "e2e:tour": "node tests/e2e/run-tour-e2e.mjs",
     "bench:detector": "node tests/e2e/run-detector-bench.mjs"
   },
   "dependencies": {
     "@techstark/opencv-js": "^5.0.0-release.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "fake-indexeddb": "^6.2.9",
