@@ -5,16 +5,18 @@
  * (e.g. room geometry, keyframes) can be added in a new `case` without
  * touching existing data.
  */
-import type { CalibrationRecord, DetectionEventRecord, MotionSampleRecord, ScanSession } from './types';
+import type { CalibrationRecord, DetectionEventRecord, MotionSampleRecord, PoseRecord, ScanSession, SettingRecord } from './types';
 
 export const DB_NAME = 'homescore';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export const STORES = {
   sessions: 'sessions',
   detections: 'detectionEvents',
   motion: 'motionSamples',
   calibrations: 'cameraCalibrations',
+  poses: 'poseEstimates',
+  settings: 'settings',
 } as const;
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -37,18 +39,27 @@ export function openDb(factory: IDBFactory = indexedDB, name = DB_NAME): Promise
     const open = factory.open(name, DB_VERSION);
     open.onupgradeneeded = (ev) => {
       const db = open.result;
-      switch (ev.oldVersion) {
-        case 0: {
-          const s = db.createObjectStore(STORES.sessions, { keyPath: 'id' });
-          s.createIndex('startedAt', 'startedAt');
-          const d = db.createObjectStore(STORES.detections, { keyPath: 'id', autoIncrement: true });
-          d.createIndex('sessionId', 'sessionId');
-          const m = db.createObjectStore(STORES.motion, { keyPath: 'id', autoIncrement: true });
-          m.createIndex('sessionId', 'sessionId');
-          db.createObjectStore(STORES.calibrations, { keyPath: 'id' });
-        }
-        // future: case 1: add geometry stores
+      const old = ev.oldVersion;
+      if (old < 1) {
+        const s = db.createObjectStore(STORES.sessions, { keyPath: 'id' });
+        s.createIndex('startedAt', 'startedAt');
+        const d = db.createObjectStore(STORES.detections, { keyPath: 'id', autoIncrement: true });
+        d.createIndex('sessionId', 'sessionId');
+        const m = db.createObjectStore(STORES.motion, { keyPath: 'id', autoIncrement: true });
+        m.createIndex('sessionId', 'sessionId');
+        db.createObjectStore(STORES.calibrations, { keyPath: 'id' });
       }
+      if (old < 2) {
+        // Sprint 2: metric tag poses + small key/value settings.
+        const p = db.createObjectStore(STORES.poses, { keyPath: 'id', autoIncrement: true });
+        p.createIndex('sessionId', 'sessionId');
+        p.createIndex('tagId', 'tagId');
+        p.createIndex('calibrationId', 'calibrationId');
+        db.createObjectStore(STORES.settings, { keyPath: 'key' });
+        const cal = open.transaction!.objectStore(STORES.calibrations);
+        if (!cal.indexNames.contains('createdAt')) cal.createIndex('createdAt', 'createdAt');
+      }
+      // Sprint 3: add room geometry stores under `if (old < 3)`.
     };
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
@@ -120,6 +131,45 @@ export class ScanStore {
   async putCalibration(c: CalibrationRecord): Promise<void> {
     const tx = this.db.transaction(STORES.calibrations, 'readwrite');
     tx.objectStore(STORES.calibrations).put(c);
+    await done(tx);
+  }
+
+  async getCalibration(id: string): Promise<CalibrationRecord | undefined> {
+    return req(this.db.transaction(STORES.calibrations).objectStore(STORES.calibrations).get(id));
+  }
+
+  async listCalibrations(): Promise<CalibrationRecord[]> {
+    const all = await req<CalibrationRecord[]>(this.db.transaction(STORES.calibrations).objectStore(STORES.calibrations).getAll());
+    return all.sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async deleteCalibration(id: string): Promise<void> {
+    const tx = this.db.transaction(STORES.calibrations, 'readwrite');
+    tx.objectStore(STORES.calibrations).delete(id);
+    await done(tx);
+  }
+
+  async addPoses(poses: PoseRecord[]): Promise<void> {
+    if (!poses.length) return;
+    const tx = this.db.transaction(STORES.poses, 'readwrite');
+    const store = tx.objectStore(STORES.poses);
+    for (const p of poses) store.add(p);
+    await done(tx);
+  }
+
+  async getPoses(sessionId: string): Promise<PoseRecord[]> {
+    const idx = this.db.transaction(STORES.poses).objectStore(STORES.poses).index('sessionId');
+    return req<PoseRecord[]>(idx.getAll(sessionId));
+  }
+
+  async getSetting<T>(key: string): Promise<T | undefined> {
+    const r = await req<SettingRecord | undefined>(this.db.transaction(STORES.settings).objectStore(STORES.settings).get(key));
+    return r?.value as T | undefined;
+  }
+
+  async putSetting(key: string, value: unknown): Promise<void> {
+    const tx = this.db.transaction(STORES.settings, 'readwrite');
+    tx.objectStore(STORES.settings).put({ key, value, updatedAt: Date.now() } satisfies SettingRecord);
     await done(tx);
   }
 

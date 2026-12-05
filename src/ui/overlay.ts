@@ -1,15 +1,19 @@
-import type { TagDetection } from '../detection/types';
+import type { Point2, TagDetection } from '../detection/types';
 
 /**
  * Draws tag quadrilaterals on a canvas laid over a media element that uses
  * `object-fit: contain`. Detection coordinates are in detector-frame pixels;
- * they are mapped to the element's letterboxed content rectangle.
+ * they are mapped to the element's letterboxed content rectangle (display
+ * only; CSS coordinates are never fed back into pose estimation).
+ * `reprojected` = corners re-projected from estimated poses, drawn as cyan
+ * crosses so pose fit is visible against the detected (green) outline.
  */
 export function drawDetections(
   canvas: HTMLCanvasElement,
   detections: TagDetection[],
   frameWidth: number,
   frameHeight: number,
+  reprojected: Point2[][] = [],
 ): void {
   const cssW = canvas.clientWidth;
   const cssH = canvas.clientHeight;
@@ -59,6 +63,20 @@ export function drawDetections(
     ctx.fillStyle = '#fff';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, lx, ly);
+  }
+
+  ctx.strokeStyle = '#22d3ee';
+  ctx.lineWidth = 2;
+  for (const pts of reprojected) {
+    for (const p of pts) {
+      const x = X(p.x), y = Y(p.y);
+      ctx.beginPath();
+      ctx.moveTo(x - 6, y);
+      ctx.lineTo(x + 6, y);
+      ctx.moveTo(x, y - 6);
+      ctx.lineTo(x, y + 6);
+      ctx.stroke();
+    }
   }
 }
 

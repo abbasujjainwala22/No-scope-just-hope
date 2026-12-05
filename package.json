@@ -11,9 +11,11 @@
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview --host",
     "preview:https": "vite preview --host --mode https",
-    "e2e": "node tests/e2e/run-e2e.mjs"
+    "e2e": "node tests/e2e/run-e2e.mjs",
+    "e2e:pose": "node tests/e2e/run-pose-e2e.mjs"
   },
   "dependencies": {
+    "@techstark/opencv-js": "^5.0.0-release.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
