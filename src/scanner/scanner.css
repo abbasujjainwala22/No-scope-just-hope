@@ -1,0 +1,101 @@
+/* Scoped to the scanner screen (.scanner) so it doesn't restyle the rest of the app. */
+.scanner {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: #0f172a;
+  color: #e2e8f0;
+  min-height: 100dvh;
+  line-height: 1.5;
+}
+.scanner * { box-sizing: border-box; }
+.scanner .app {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.scanner .bar { display: flex; align-items: center; justify-content: space-between; }
+.scanner h1 { font-weight: 700; font-size: 1.25rem; margin: 0; letter-spacing: 0.01em; }
+.scanner h2 { font-weight: 700; font-size: 0.95rem; margin: 0 0 8px; display: flex; justify-content: space-between; }
+.scanner .pill { font-size: 0.75rem; padding: 4px 10px; border-radius: 999px; background: #334155; }
+.scanner .pill.scanning { background: #166534; }
+.scanner .pill.starting, .scanner .pill.stopping { background: #854d0e; }
+.scanner .viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 62vh;
+  background: #000;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.scanner .viewport video, .scanner .still img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.scanner .overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.scanner .placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: #64748b; }
+.scanner .still { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; border-radius: 8px; overflow: hidden; }
+.scanner .controls { display: flex; gap: 8px; }
+.scanner .btn {
+  flex: 1;
+  min-height: 48px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+}
+.scanner .btn:disabled { opacity: 0.5; cursor: default; }
+.scanner .btn.start { background: #2563eb; }
+.scanner .btn.stop { background: #dc2626; }
+.scanner .btn.secondary { background: #334155; }
+.scanner .btn.small { min-height: 36px; font-size: 0.85rem; margin-top: 8px; width: 100%; }
+.scanner .card { background: #1e293b; border-radius: 12px; padding: 12px; }
+.scanner summary { font-weight: 600; cursor: pointer; margin-bottom: 8px; }
+.scanner .grid { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 0.85rem; }
+.scanner .grid dt { color: #94a3b8; }
+.scanner .grid dd { margin: 0; font-variant-numeric: tabular-nums; }
+.scanner .wrap { word-break: break-all; }
+.scanner .muted { color: #94a3b8; margin: 0; }
+.scanner .small { font-size: 0.78rem; }
+.scanner .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.scanner .error { background: #7f1d1d; color: #fee2e2; padding: 10px 12px; border-radius: 10px; margin: 0; }
+.scanner .tags { display: flex; flex-direction: column; gap: 8px; }
+.scanner .tag { border-left: 3px solid #22c55e; padding-left: 8px; }
+.scanner .tag-head { display: flex; gap: 12px; align-items: baseline; font-size: 0.9rem; }
+.scanner .back { color: #93c5fd; text-decoration: none; font-size: 0.9rem; }
+.scanner .bar { gap: 12px; }
+.scanner .bar h1 { flex: 1; }
+
+/* Sprint 2: calibration + pose */
+.scanner .badge { font-size: 0.68rem; padding: 2px 8px; border-radius: 999px; background: #854d0e; color: #fef3c7; font-weight: 700; letter-spacing: 0.04em; }
+.scanner .badge.uncal { background: #475569; color: #e2e8f0; }
+.scanner .status { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; font-size: 0.85rem; }
+.scanner .status.uncal { background: #334155; }
+.scanner .status.approx { background: #422006; color: #fde68a; }
+.scanner .status.bad { background: #7f1d1d; color: #fee2e2; }
+.scanner .warn { background: #422006; color: #fde68a; padding: 6px 10px; border-radius: 8px; margin: 6px 0; }
+.scanner .field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 0.82rem; color: #94a3b8; }
+.scanner .field input { min-height: 44px; font-size: 1rem; padding: 0 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; }
+.scanner .wizard { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.scanner .steps { margin: 0; padding-left: 18px; color: #cbd5e1; list-style: decimal; /* Tailwind preflight removes list markers */ }
+.scanner .live { padding: 8px 10px; border-radius: 8px; font-size: 0.82rem; }
+.scanner .live.ok { background: #14532d; color: #dcfce7; }
+.scanner .live.no { background: #1f2937; color: #fca5a5; }
+.scanner .samples { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.scanner .samples th, .scanner .samples td { text-align: right; padding: 3px 4px; border-bottom: 1px solid #334155; }
+.scanner .tag.rejected { border-left-color: #ef4444; font-size: 0.85rem; }
+.scanner pre.mono { margin: 4px 0 0; white-space: pre; overflow-x: auto; }
+
+/* Scanner quality sprint */
+.scanner .badge.good { background: #14532d; color: #dcfce7; }
+.scanner .status.good { background: #052e16; color: #bbf7d0; }
+.scanner .edge.insufficient { color: #fca5a5; }
+.scanner .edge.marginal { color: #fde68a; }
+.scanner .edge.good { color: #86efac; }
+.scanner .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.scanner .field select { min-height: 44px; font-size: 1rem; padding: 0 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; }
+.scanner .field input, .scanner .field select { width: 100%; min-width: 0; box-sizing: border-box; }
+.scanner .row2 > .field { min-width: 0; }
+

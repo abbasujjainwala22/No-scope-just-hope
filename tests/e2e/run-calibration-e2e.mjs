@@ -43,8 +43,7 @@ async function launch(file) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('request', (r) => new URL(r.url()).hostname !== 'localhost' && errors.push(`EXTERNAL REQUEST: ${r.url()}`));
-  await page.goto(URL_);
-  await page.getByTestId('tab-scanner').click();
+  await page.goto(`${URL_}#/scanner`);
   await page.getByTestId('detector-state').filter({ hasText: 'ready' }).waitFor({ timeout: 20000 });
   await page.getByRole('button', { name: 'Start Scan' }).click();
   await page.getByTestId('phase').filter({ hasText: 'Scanning' }).waitFor({ timeout: 15000 });

@@ -43,7 +43,6 @@ try {
   browser = await chromium.launch({ executablePath: chromePath, headless: true });
   let page = await browser.newPage();
   await page.goto(URL_);
-  await page.getByTestId('tab-scanner').click();
   const png = readFileSync(fixture).toString('base64');
   const frames = [];
   for (const z of DISTANCES) {
@@ -100,8 +99,8 @@ try {
     const u = new URL(r.url());
     if (u.hostname !== 'localhost') errors.push(`EXTERNAL REQUEST: ${r.url()}`);
   });
-  await page.goto(URL_);
-  await page.getByTestId('tab-scanner').click();
+  // The scanner lives at #/scanner; the root is the HomeScore app.
+  await page.goto(`${URL_}#/scanner`);
   await page.getByTestId('detector-state').filter({ hasText: 'ready' }).waitFor({ timeout: 20000 });
   const uncal = await page.getByTestId('calibration-status').innerText();
   if (!/UNCALIBRATED/.test(uncal)) fail('expected UNCALIBRATED status on a fresh profile');

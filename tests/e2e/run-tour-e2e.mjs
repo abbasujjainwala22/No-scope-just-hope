@@ -57,7 +57,7 @@ try {
     // blob:/data: URLs are local object URLs, not network traffic.
     if (u.protocol !== 'blob:' && u.protocol !== 'data:' && u.hostname !== 'localhost') errors.push(`EXTERNAL REQUEST: ${r.url()}`);
   });
-  await page.goto(URL_);
+  await page.goto(`${URL_}#/assisted`);
   await page.getByTestId('dashboard').waitFor();
   await page.getByTestId('home-name').fill('Tour House');
   await page.getByTestId('create-home').click();

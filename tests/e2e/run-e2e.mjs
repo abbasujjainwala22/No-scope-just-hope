@@ -44,7 +44,6 @@ try {
   browser = await chromium.launch({ executablePath: chromePath, headless: true });
   let page = await browser.newPage();
   await page.goto(URL_);
-  await page.getByTestId('tab-scanner').click();
   const png = readFileSync(fixture).toString('base64');
   const W = 1280;
   const H = 720;
@@ -94,8 +93,8 @@ try {
     if (m.type() === 'error') consoleErrors.push(m.text());
   });
   page.on('pageerror', (e) => consoleErrors.push(String(e)));
-  await page.goto(URL_);
-  await page.getByTestId('tab-scanner').click();
+  // The scanner lives at #/scanner; the root is the HomeScore app.
+  await page.goto(`${URL_}#/scanner`);
   await page.getByTestId('detector-state').filter({ hasText: 'ready' }).waitFor({ timeout: 20000 });
   log('detector ready (WASM loaded in worker)');
 
